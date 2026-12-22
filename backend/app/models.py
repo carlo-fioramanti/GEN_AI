@@ -1,0 +1,236 @@
+"""Modelli ORM SQLAlchemy per persistenza di chat, run, eventi, patch, dataset, esperimenti e configurazioni."""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from typing import Optional
+
+from sqlalchemy import (
+    Boolean,
+    DateTime,
+    Float,
+    ForeignKey,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+)
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.database import Base
+
+
+def utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+class Project(Base):
+    __tablename__ = "projects"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    description: Mapped[str] = mapped_column(String(400), default="")
+    # Path interno al server, validato contro ALLOWED_REPOS_ROOT (mai esposto raw al client)
+    server_repo_path: Mapped[str] = mapped_column(String(500), nullable=False)
+    config_json: Mapped[str] = mapped_column(Text, default="{}")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class Conversation(Base):
+    __tablename__ = "conversations"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    project_id: Mapped[Optional[str]] = mapped_column(
+        String(64), ForeignKey("projects.id", ondelete="SET NULL"), nullable=True
+    )
+    title: Mapped[str] = mapped_column(String(200), default="Nuova conversazione")
+    default_debate_mode: Mapped[str] = mapped_column(String(20), default="auto")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class Message(Base):
+    __tablename__ = "messages"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    conversation_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("conversations.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    run_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True, index=True)
+    actor: Mapped[str] = mapped_column(String(40), nullable=False)
+    display_name: Mapped[str] = mapped_column(String(80), nullable=False)
+    round_index: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    text: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    status: Mapped[str] = mapped_column(String(24), default="completed")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class Dataset(Base):
+    __tablename__ = "datasets"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    name: Mapped[str] = mapped_column(String(160), nullable=False)
+    description: Mapped[str] = mapped_column(Text, default="")
+    source_format: Mapped[str] = mapped_column(String(24), default="jsonl")
+    has_ground_truth: Mapped[bool] = mapped_column(Boolean, default=False)
+    item_count: Mapped[int] = mapped_column(Integer, default=0)
+    is_demo: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class DatasetItem(Base):
+    __tablename__ = "dataset_items"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    dataset_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("datasets.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    external_id: Mapped[str] = mapped_column(String(120), nullable=False)
+    prompt: Mapped[str] = mapped_column(Text, nullable=False)
+    expected_answer: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    expected_keywords_json: Mapped[str] = mapped_column(Text, default="[]")
+    difficulty_hint: Mapped[Optional[str]] = mapped_column(String(24), nullable=True)
+    metadata_json: Mapped[str] = mapped_column(Text, default="{}")
+
+
+class Experiment(Base):
+    __tablename__ = "experiments"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    name: Mapped[str] = mapped_column(String(180), nullable=False)
+    dataset_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("datasets.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    strategy: Mapped[str] = mapped_column(String(32), nullable=False)  # direct|always|adaptive|verify
+    max_items: Mapped[int] = mapped_column(Integer, default=5)
+    status: Mapped[str] = mapped_column(String(24), default="queued")
+    completed_items: Mapped[int] = mapped_column(Integer, default=0)
+    total_items: Mapped[int] = mapped_column(Integer, default=0)
+    provider: Mapped[str] = mapped_column(String(40), default="mock")
+    model: Mapped[str] = mapped_column(String(120), default="mock-deterministic-v1")
+    error: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    ended_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class Run(Base):
+    __tablename__ = "runs"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    conversation_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("conversations.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    user_message_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    project_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    experiment_id: Mapped[Optional[str]] = mapped_column(
+        String(64), ForeignKey("experiments.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    dataset_id: Mapped[Optional[str]] = mapped_column(
+        String(64), ForeignKey("datasets.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    dataset_item_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+
+    task_prompt: Mapped[str] = mapped_column(Text, default="")
+    debate_mode: Mapped[str] = mapped_column(String(24), default="auto")  # auto|always|never
+    force_verification: Mapped[bool] = mapped_column(Boolean, default=False)
+    selected_strategy: Mapped[Optional[str]] = mapped_column(
+        String(32), nullable=True
+    )  # direct|debate_judge|debate_judge_verify
+    status: Mapped[str] = mapped_column(String(24), default="queued", index=True)
+
+    provider: Mapped[str] = mapped_column(String(40), default="mock")
+    model: Mapped[str] = mapped_column(String(120), default="mock-deterministic-v1")
+    measurement_source: Mapped[str] = mapped_column(
+        String(32), default="mock"
+    )  # provider_reported|estimated|unavailable|mock
+
+    input_tokens: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    output_tokens: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    cost_usd: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    latency_ms: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    total_rounds: Mapped[int] = mapped_column(Integer, default=0)
+
+    # Campi per accuracy reale: popolati SOLO quando esiste ground truth nel dataset
+    ground_truth: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    predicted_correctness: Mapped[Optional[bool]] = mapped_column(Boolean, nullable=True)
+
+    error: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    ended_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class RunEvent(Base):
+    __tablename__ = "run_events"
+    __table_args__ = (UniqueConstraint("conversation_id", "seq", name="uq_conversation_seq"),)
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    conversation_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("conversations.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    run_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("runs.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    seq: Mapped[int] = mapped_column(Integer, nullable=False)
+    type: Mapped[str] = mapped_column(String(48), nullable=False)
+    actor: Mapped[str] = mapped_column(String(40), nullable=False)
+    message_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    payload_json: Mapped[str] = mapped_column(Text, nullable=False, default="{}")
+    is_demo: Mapped[bool] = mapped_column(Boolean, default=False)
+    timestamp: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class PatchArtifact(Base):
+    __tablename__ = "patch_artifacts"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    run_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("runs.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    diff: Mapped[str] = mapped_column(Text, default="")
+    files_json: Mapped[str] = mapped_column(Text, default="[]")
+    source: Mapped[str] = mapped_column(String(32), default="none")
+    status: Mapped[str] = mapped_column(String(32), default="not_applicable")
+    lines_added: Mapped[int] = mapped_column(Integer, default=0)
+    lines_removed: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class AgentDecision(Base):
+    __tablename__ = "agent_decisions"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    run_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("runs.id", ondelete="CASCADE"), nullable=False, unique=True, index=True
+    )
+    issue_difficulty: Mapped[Optional[str]] = mapped_column(String(24), nullable=True)
+    difficulty_reason: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    difficulty_score: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    patch_features_json: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    route_strategy: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    route_reason: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    route_signals_json: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    judge_verdict: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    judge_summary: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    judge_issues_json: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    judge_suggested_action: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    verification_status: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    metadata_json: Mapped[str] = mapped_column(Text, default="{}")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class RouterConfigRecord(Base):
+    __tablename__ = "router_config"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default="default")
+    config_json: Mapped[str] = mapped_column(Text, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class AppSettingsRecord(Base):
+    __tablename__ = "app_settings"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default="default")
+    default_debate_mode: Mapped[str] = mapped_column(String(24), default="auto")
+    max_debate_rounds: Mapped[int] = mapped_column(Integer, default=2)
+    compact_technical_events: Mapped[bool] = mapped_column(Boolean, default=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)

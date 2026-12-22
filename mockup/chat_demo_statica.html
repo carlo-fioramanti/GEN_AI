@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <title>Team AI — Wireframe statico (non è l'app)</title>
+  <style>
+    :root{font:15px/1.48 system-ui,-apple-system,Segoe UI,sans-serif;color:#243340;background:#f2f5f8}
+    *{box-sizing:border-box} body{margin:0} .app{max-width:1360px;min-height:100vh;margin:auto;display:grid;grid-template-columns:280px 1fr;border:1px solid #e1e6ec;background:#fff;box-shadow:0 12px 40px #18263212}
+    aside{border-right:1px solid #e0e6ea;background:#f8fafc;padding:24px 14px} .brand{font-weight:780;font-size:19px;padding:0 12px 18px}.btn{border:1px solid #d5dee6;background:white;padding:10px 12px;border-radius:11px;font-size:13px;font-weight:650;color:#23455f}.primary{background:#275c7d;color:white;border-color:#275c7d}.full{width:100%;text-align:left}.label{font-size:11px;color:#7a8793;letter-spacing:.08em;text-transform:uppercase;font-weight:750;margin:22px 12px 9px}.nav{border-radius:11px;padding:12px;margin:4px 0;color:#415362;font-size:14px}.nav.sel{background:#e8f0f7;color:#23567c;font-weight:700}.nav small{display:block;color:#80909e;font-weight:400;margin-top:3px}.chat{min-width:0;display:flex;flex-direction:column;background:#f6f7f9}.top{min-height:81px;background:white;border-bottom:1px solid #e2e8ee;display:flex;align-items:center;justify-content:space-between;padding:18px 26px;gap:14px}.top .head{font-size:17px;font-weight:750}.meta{font-size:12px;color:#778492}.segment{padding:5px;border:1px solid #dce5eb;background:#f7fafc;border-radius:10px;display:flex;gap:3px}.seg{font-size:12px;padding:7px 12px;border-radius:7px;color:#788693;font-weight:700}.seg.on{background:#2c6185;color:white}.feed{padding:24px min(4vw,48px);display:flex;flex-direction:column;gap:12px;flex:1;overflow:auto}.bubble{max-width:690px;border-radius:15px;padding:12px 15px;box-shadow:0 1px 3px #25394b0a;background:#fff;border:1px solid #e6eaed;align-self:flex-start}.bubble.user{align-self:flex-end;background:#e4f0e9;border-color:#d4e5d8}.tag{font-size:11px;color:#63788a;font-weight:800;text-transform:uppercase;letter-spacing:.045em;margin-bottom:5px}.bubble.user .tag{color:#417157}.bubble.reviewerA{border-left:4px solid #5b86b5}.bubble.reviewerB{border-left:4px solid #a87cbd}.bubble.judge{border-left:4px solid #d5a255;background:#fffdf8}.bubble.final{border-left:4px solid #3f906b;background:#f7fdf9}.bubble p{margin:0;font-size:14px}.time{font-size:10px;color:#9aa8b2;text-align:right;margin-top:8px}.info{font-size:12px;align-self:center;background:#edf2f6;border:1px solid #dbe5ed;padding:8px 13px;border-radius:20px;color:#536c7d;max-width:100%;text-align:center}.info strong{color:#285c7f}.pill{display:inline-block;background:#eef5ff;padding:3px 8px;border-radius:8px;font-size:11px;color:#31618b;font-weight:700;margin-top:8px}.composer{background:white;border-top:1px solid #e0e7eb;padding:16px 25px;display:flex;gap:14px;align-items:flex-end}.input{border:1px solid #dce5ec;border-radius:13px;flex:1;color:#9aa8b2;padding:14px 15px;background:#fcfdff;min-height:54px}.hint{font-size:10px;color:#8795a1;margin-top:8px}.demo{position:fixed;bottom:15px;right:15px;background:#263a4de8;color:#fff;padding:7px 12px;border-radius:10px;font-size:11px;box-shadow:0 3px 12px #20304044}
+    @media(max-width:820px){.app{grid-template-columns:1fr}aside{display:none}.top{padding:12px 14px;align-items:flex-start;flex-direction:column}.feed{padding:14px}.composer{padding:12px}.bubble{max-width:94%}.demo{left:10px;right:10px;text-align:center}}
+  </style>
+</head>
+<body>
+  <main class="app">
+    <aside><div class="brand">◉ Team AI</div><button class="btn primary full">＋ Nuova chat</button><div class="label">Progetto</div><div class="nav sel">⌘ demo-repo <small>Repository di esempio</small></div><div class="label">Conversazioni</div><div class="nav sel">Bug nel login <small>Oggi · dibattito attivato</small></div><div class="nav">Refactoring API <small>Ieri · risposta diretta</small></div><div class="nav">Test autenticazione <small>2 giorni fa</small></div></aside>
+    <section class="chat">
+      <header class="top"><div><div class="head">Bug nel login</div><div class="meta">Team di coding · Progetto demo-repo · Modalità demo</div></div><div class="segment"><div class="seg on">Auto</div><div class="seg">Sempre</div><div class="seg">Mai</div></div></header>
+      <div class="feed" role="log" aria-label="Esempio statico di chat multi-agente">
+        <div class="bubble user"><div class="tag">Tu</div><p>Correggi il bug nel login e proponi una patch.</p><div class="time">10:30</div></div>
+        <div class="info">Coding Agent avviato · Stima della difficoltà in parallelo</div>
+        <div class="bubble"><div class="tag">⌘ Coding Agent</div><p>Ho preparato una proposta che modifica la gestione del token nel login e aggiunge un controllo di errore.</p><div class="pill">▤ Apri diff · 2 file</div><div class="time">10:31</div></div>
+        <div class="info"><strong>↗ Dibattito attivato</strong> · Difficulty: medium · Patch: 2 file</div>
+        <div class="bubble reviewerA"><div class="tag">◈ Reviewer A</div><p>La modifica risolve il percorso principale, ma il caso di token scaduto non è coperto.</p><div class="time">10:31</div></div>
+        <div class="bubble reviewerB"><div class="tag">◆ Reviewer B</div><p>Concordo sul caso limite: suggerisco di trattare esplicitamente l'errore e aggiungere un test dedicato.</p><div class="time">10:32</div></div>
+        <div class="bubble judge"><div class="tag">⚖ Judge · modifiche richieste</div><p><strong>Decisione:</strong> la patch non è ancora pronta per essere applicata. Serve gestire il token scaduto e verificare il caso limite.</p><div class="time">10:32</div></div>
+        <div class="bubble final"><div class="tag">✓ Risposta finale</div><p>Ho preparato una patch, ma la revisione ha individuato un problema sul token scaduto. Puoi aprire il diff e valutare le modifiche consigliate; nessuna modifica è stata applicata automaticamente.</p><div class="time">10:32</div></div>
+      </div>
+      <div class="composer"><div style="flex:1"><div class="input">Scrivi una richiesta al team...</div><div class="hint">Invio per inviare · Shift+Invio per andare a capo</div></div><button class="btn primary" aria-disabled="true">Invia ↑</button></div>
+    </section>
+  </main>
+  <div class="demo">MOCKUP STATICO — non connesso a un backend, non è un'app funzionante</div>
+</body>
+</html>

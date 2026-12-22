@@ -1,0 +1,33 @@
+flowchart TD
+  U[Utente: richiesta + contesto progetto] --> CA[Coding Agent]
+  U --> DE[LLM Difficulty Estimator]
+  CA --> PA[Patch proposta, se presente]
+  CA -->|Richiesta generica / nessun diff| NP[Patch non applicabile]
+  PA --> AN[Patch Analyzer: statico / LLM opzionale]
+  AN --> F[Feature e segnali di rischio]
+  DE --> D[Difficoltà stimata]
+  F --> R[Router deterministico + override utente]
+  NP --> R
+  D --> R
+  R -->|Nessun dibattito| S[Risposta diretta Coding Agent]
+  R -->|Dibattito| B[Research ↔ Critic]
+  R -->|Dibattito + verifica| BV[Research ↔ Critic + verifica reale]
+  B --> J[Judge: verdetto]
+  BV --> J
+  S --> FIN[Risposta finale]
+  J --> FIN
+  CA -. eventi .-> E[(DB: messaggi + eventi)]
+  DE -. eventi .-> E
+  R -. eventi .-> E
+  B -. eventi .-> E
+  BV -. eventi .-> E
+  J -. eventi .-> E
+  FIN -. eventi .-> E
+  E -->|SSE| UI[Chat React: bolle, dibattito, giudice, diff]
+  U -. POST .-> UI
+  classDef agent fill:#e9f2ff,stroke:#5486c3,color:#183a62
+  classDef ui fill:#e9f9ee,stroke:#429669,color:#205b38
+  classDef artifact fill:#fff3e4,stroke:#ba8641,color:#5d421a
+  class CA,DE,AN,B,BV,J agent
+  class UI ui
+  class PA,E artifact
