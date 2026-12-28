@@ -1,4 +1,4 @@
-"""Test unitari per Patch Analyzer statico e Router deterministico."""
+"""Test unitari per Patch Analyzer statico e Router deterministico (incluso degradazione fallback)."""
 
 from __future__ import annotations
 
@@ -55,23 +55,34 @@ def test_patch_analyzer_handles_no_repo_empty_and_malformed() -> None:
     assert len(malformed.parse_warnings) >= 1
 
 
-def test_router_respects_user_overrides() -> None:
+def test_router_respects_user_overrides_and_honest_verification_fallback() -> None:
     auth_patch = analyze_unified_diff(SAMPLE_AUTH_DIFF, sensitive_patterns=["auth"], has_repository=True)
 
     # Override MAI prevale anche su alto rischio
     never_dec = decide_route("high", auth_patch, user_override="never", verification_available=True)
     assert never_dec.strategy == "direct"
+    assert never_dec.requested_strategy == "direct"
 
     # Override SEMPRE senza verifica -> debate_judge
     always_dec = decide_route("low", None, user_override="always", force_verification=False)
     assert always_dec.strategy == "debate_judge"
 
-    # Override SEMPRE con verifica forzata -> debate_judge_verify
-    always_verify = decide_route(
+    # Override SEMPRE con verifica ma sandbox disabilitata -> degrada strategy a debate_judge
+    always_verify_fallback = decide_route(
         "low", auth_patch, user_override="always", force_verification=True, verification_available=False
     )
-    assert always_verify.strategy == "debate_judge_verify"
-    assert always_verify.verification_fallback is True
+    assert always_verify_fallback.requested_strategy == "debate_judge_verify"
+    assert always_verify_fallback.strategy == "debate_judge"
+    assert always_verify_fallback.verification_requested is True
+    assert always_verify_fallback.verification_fallback is True
+    assert always_verify_fallback.fallback_reason == "verification_unavailable"
+
+    # Con sandbox disponibile -> esegue davvero debate_judge_verify
+    always_verify_ok = decide_route(
+        "low", auth_patch, user_override="always", force_verification=True, verification_available=True
+    )
+    assert always_verify_ok.strategy == "debate_judge_verify"
+    assert always_verify_ok.verification_fallback is False
 
 
 def test_router_auto_branches_low_medium_high_and_malformed() -> None:
@@ -84,23 +95,29 @@ def test_router_auto_branches_low_medium_high_and_malformed() -> None:
     auth_patch = analyze_unified_diff(SAMPLE_AUTH_DIFF, sensitive_patterns=policy.sensitive_path_patterns)
     malformed = analyze_unified_diff("bad diff", has_repository=True)
 
-    # Low + simple -> direct
     d_low = decide_route("low", simple_patch, user_override="auto", policy=policy)
     assert d_low.strategy == "direct"
 
-    # Medium without repo -> debate_judge
     no_repo = analyze_unified_diff(None, has_repository=False)
     d_med = decide_route("medium", no_repo, user_override="auto", policy=policy)
     assert d_med.strategy == "debate_judge"
     assert d_med.signals["patch_status"] == "not_applicable"
 
-    # High / critical file with sandbox disabled -> debate_judge_verify + fallback flag
-    d_high = decide_route(
+    # High con sandbox disabilitata -> degrada a debate_judge + fallback_reason esplicito
+    d_high_fallback = decide_route(
         "high", auth_patch, user_override="auto", verification_available=False, policy=policy
     )
-    assert d_high.strategy == "debate_judge_verify"
-    assert d_high.verification_fallback is True
+    assert d_high_fallback.requested_strategy == "debate_judge_verify"
+    assert d_high_fallback.strategy == "debate_judge"
+    assert d_high_fallback.verification_fallback is True
+    assert d_high_fallback.fallback_reason == "verification_unavailable"
 
-    # Malformed diff -> conservative debate_judge
+    # High con sandbox attiva -> debate_judge_verify reale
+    d_high_real = decide_route(
+        "high", auth_patch, user_override="auto", verification_available=True, policy=policy
+    )
+    assert d_high_real.strategy == "debate_judge_verify"
+    assert d_high_real.verification_fallback is False
+
     d_bad = decide_route("low", malformed, user_override="auto", policy=policy)
     assert d_bad.strategy == "debate_judge"

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { Check, FolderGit2, Lock, Save, Settings } from "lucide-react";
+import { AlertTriangle, Check, FolderGit2, Lock, Save, Settings, Trash2 } from "lucide-react";
 import { api } from "../api/client";
 import { ErrorNotice } from "../components/common/ErrorNotice";
 import { StatusBadge } from "../components/common/StatusBadge";
@@ -17,6 +17,9 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ health }) => {
   const [compactEvents, setCompactEvents] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
+  const [confirmReset, setConfirmReset] = useState(false);
+  const [resetting, setResetting] = useState(false);
+  const [resetSuccess, setResetSuccess] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -48,6 +51,24 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ health }) => {
       setError(err instanceof Error ? err.message : "Errore salvataggio preferenze.");
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleResetDatabase = async () => {
+    setResetting(true);
+    setError(null);
+    setResetSuccess(null);
+    try {
+      const res = await api.resetDatabase();
+      const totalRemoved = Object.values(res.deleted).reduce((acc, v) => acc + v, 0);
+      setResetSuccess(
+        `Database locale ripulito (${res.deleted.runs || 0} run, ${res.deleted.experiments || 0} esperimenti, ${res.deleted.datasets || 0} dataset, ${res.deleted.conversations || 0} chat rimosse · totale ${totalRemoved} record).`
+      );
+      setConfirmReset(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Errore durante il reset del database locale.");
+    } finally {
+      setResetting(false);
     }
   };
 
@@ -107,10 +128,27 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ health }) => {
                     <dd className="font-semibold tabular-nums">{settings.max_run_duration_seconds} s</dd>
                   </div>
                   <div className="flex justify-between gap-2">
+                    <dt className="text-[#69648B]">Listino prezzi (.env)</dt>
+                    <dd className="text-right">
+                      {settings.custom_pricing_configured ? (
+                        <StatusBadge tone="green">
+                          ${settings.llm_price_input_per_1m}/1M in · ${settings.llm_price_output_per_1m}/1M out
+                        </StatusBadge>
+                      ) : (
+                        <StatusBadge tone="neutral">Default OpenAI / N/D</StatusBadge>
+                      )}
+                    </dd>
+                  </div>
+                  <div className="flex justify-between gap-2">
                     <dt className="text-[#69648B]">Verifica sandbox isolata</dt>
-                    <dd>
+                    <dd className="flex items-center gap-1.5">
                       <StatusBadge tone={settings.enable_sandbox_verification ? "green" : "amber"}>
                         {settings.enable_sandbox_verification ? "Abilitata" : "Disabilitata"}
+                      </StatusBadge>
+                      <StatusBadge tone="purple">
+                        {settings.sandbox_execution_mode === "docker"
+                          ? `Docker (${settings.sandbox_docker_image})`
+                          : "Temp dir locale"}
                       </StatusBadge>
                     </dd>
                   </div>
@@ -220,6 +258,69 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ health }) => {
                   </div>
                 ))}
               </div>
+            </section>
+            {/* Gestione dati demo / Reset database locale */}
+            <section className="rounded-2xl border border-[#F3D2D2] bg-white p-5 shadow-card space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-start gap-2.5">
+                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#FEECEC] text-[#C62828]">
+                    <Trash2 className="h-4 w-4" />
+                  </div>
+                  <div>
+                    <h2 className="text-[16px] font-bold text-[#171630]">
+                      Gestione dati locali e demo
+                    </h2>
+                    <p className="mt-0.5 text-[12.5px] text-[#6E698F]">
+                      Ripulisce chat, run, esperimenti, eventi, patch e dataset dal database SQLite
+                      locale. Mantiene intatte le preferenze, la policy del Router e i repository autorizzati.
+                    </p>
+                  </div>
+                </div>
+
+                {!confirmReset ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setConfirmReset(true);
+                      setResetSuccess(null);
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-[#F5B8B8] bg-[#FFF5F5] px-3.5 py-2 text-[12.5px] font-semibold text-[#B91C1C] hover:bg-[#FEE8E8] transition"
+                  >
+                    <Trash2 className="h-4 w-4" />
+                    Reset database locale
+                  </button>
+                ) : (
+                  <div className="flex flex-wrap items-center gap-2 rounded-xl border border-[#F5B8B8] bg-[#FFF5F5] px-3 py-2">
+                    <span className="inline-flex items-center gap-1.5 text-[12.5px] font-semibold text-[#991B1B]">
+                      <AlertTriangle className="h-4 w-4" />
+                      Confermi la cancellazione dei dati locali?
+                    </span>
+                    <button
+                      type="button"
+                      disabled={resetting}
+                      onClick={() => void handleResetDatabase()}
+                      className="rounded-lg bg-[#DC2626] px-3 py-1 text-[12px] font-semibold text-white hover:bg-[#B91C1C] disabled:opacity-50 transition"
+                    >
+                      {resetting ? "Pulizia..." : "Conferma reset"}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={resetting}
+                      onClick={() => setConfirmReset(false)}
+                      className="rounded-lg border border-[#E4DFF8] bg-white px-2.5 py-1 text-[12px] font-semibold text-[#4B466E] hover:bg-[#FAF9FF]"
+                    >
+                      Annulla
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {resetSuccess && (
+                <div className="flex items-center gap-2 rounded-xl border border-[#C6EBD5] bg-[#F2FBF6] px-3.5 py-2.5 text-[12.5px] font-medium text-[#156C3D]">
+                  <Check className="h-4 w-4 shrink-0" />
+                  <span>{resetSuccess}</span>
+                </div>
+              )}
             </section>
           </>
         )}

@@ -1,8 +1,8 @@
 """Event bus in-process con persistenza DB-first e streaming SSE ordinato per seq.
 
-Ogni evento viene scritto su SQLite (con sequenza monotona per conversazione)
-PRIMA di essere recapitato ai subscriber SSE attivi, garantendo coerenza,
-replay completo e riconnessione tramite Last-Event-ID / after_seq senza duplicati.
+Supporta sia run interattive di Chat (`conversation_id != None`, seq monotona per conversazione)
+sia run standalone di Esperimenti (`conversation_id == None`, seq monotona per run_id),
+senza creare mai conversazioni fittizie per gli esperimenti.
 """
 
 from __future__ import annotations
@@ -44,7 +44,7 @@ class ConversationEventBus:
 
     def _persist_event(
         self,
-        conversation_id: str,
+        conversation_id: Optional[str],
         run_id: str,
         event_type: str,
         actor: str,
@@ -57,11 +57,19 @@ class ConversationEventBus:
         session = db or SessionLocal()
         try:
             with self._seq_lock:
-                max_seq = session.execute(
-                    select(func.coalesce(func.max(RunEvent.seq), 0)).where(
-                        RunEvent.conversation_id == conversation_id
-                    )
-                ).scalar_one()
+                if conversation_id is not None:
+                    max_seq = session.execute(
+                        select(func.coalesce(func.max(RunEvent.seq), 0)).where(
+                            RunEvent.conversation_id == conversation_id
+                        )
+                    ).scalar_one()
+                else:
+                    max_seq = session.execute(
+                        select(func.coalesce(func.max(RunEvent.seq), 0)).where(
+                            RunEvent.run_id == run_id
+                        )
+                    ).scalar_one()
+
                 next_seq = int(max_seq) + 1
                 now = datetime.now(timezone.utc)
                 event_id = f"evt_{uuid.uuid4().hex[:12]}"
@@ -80,9 +88,10 @@ class ConversationEventBus:
                 )
                 session.add(record)
 
-                conv = session.get(Conversation, conversation_id)
-                if conv is not None:
-                    conv.updated_at = now
+                if conversation_id is not None:
+                    conv = session.get(Conversation, conversation_id)
+                    if conv is not None:
+                        conv.updated_at = now
 
                 session.commit()
 
@@ -104,7 +113,7 @@ class ConversationEventBus:
 
     async def emit(
         self,
-        conversation_id: str,
+        conversation_id: Optional[str],
         run_id: str,
         event_type: str,
         actor: str,
@@ -112,29 +121,47 @@ class ConversationEventBus:
         message_id: Optional[str] = None,
         is_demo: bool = False,
         db: Optional[Session] = None,
+        persist: Optional[bool] = None,
     ) -> RunEventOut:
-        """Persiste l'evento su DB e lo trasmette a tutti i listener SSE della conversazione."""
-        event = self._persist_event(
-            conversation_id=conversation_id,
-            run_id=run_id,
-            event_type=event_type,
-            actor=actor,
-            payload=payload,
-            message_id=message_id,
-            is_demo=is_demo,
-            db=db,
-        )
-        subscribers = list(self._subscribers.get(conversation_id, ()))
-        for queue in subscribers:
-            try:
-                queue.put_nowait(event)
-            except asyncio.QueueFull:
-                # Se un client è troppo lento, scarta il vecchio buffer; recupererà via after_seq
+        """Persiste gli eventi strutturali su DB; invia i delta SSE solo in memoria (zero write SQLite per chunk)."""
+        should_persist = (event_type != "agent_message_delta") if persist is None else persist
+
+        if should_persist:
+            event = self._persist_event(
+                conversation_id=conversation_id,
+                run_id=run_id,
+                event_type=event_type,
+                actor=actor,
+                payload=payload,
+                message_id=message_id,
+                is_demo=is_demo,
+                db=db,
+            )
+        else:
+            event = RunEventOut(
+                id=f"delta_{uuid.uuid4().hex[:12]}",
+                conversation_id=conversation_id,
+                run_id=run_id,
+                seq=0,
+                type=event_type,
+                actor=actor,
+                message_id=message_id,
+                timestamp=datetime.now(timezone.utc),
+                payload=payload,
+                is_demo=is_demo,
+            )
+
+        if conversation_id is not None:
+            subscribers = list(self._subscribers.get(conversation_id, ()))
+            for queue in subscribers:
                 try:
-                    queue.get_nowait()
                     queue.put_nowait(event)
-                except asyncio.QueueEmpty:
-                    pass
+                except asyncio.QueueFull:
+                    try:
+                        queue.get_nowait()
+                        queue.put_nowait(event)
+                    except asyncio.QueueEmpty:
+                        pass
         return event
 
     def load_events_after(

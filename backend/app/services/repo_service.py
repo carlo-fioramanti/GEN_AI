@@ -12,6 +12,7 @@ from __future__ import annotations
 import difflib
 import json
 import os
+import re
 import shutil
 import tempfile
 from dataclasses import dataclass
@@ -236,15 +237,80 @@ def resolve_authorized_repo_path(
     return project, repo_path
 
 
+def list_project_files(
+    db: Session,
+    project_id: str,
+    settings: Optional[Settings] = None,
+) -> List[str]:
+    """Restituisce l'elenco ordinato dei file sorgente sicuri leggibili in un progetto autorizzato."""
+    cfg = settings or get_settings()
+    _, repo_path = resolve_authorized_repo_path(db, project_id, cfg)
+    return _list_repo_safe_files(repo_path, cfg.max_repo_context_files * 8, cfg.max_repo_file_bytes)
+
+
+def _rank_files_by_relevance(rel_files: List[str], query_hint: Optional[str]) -> List[str]:
+    """Ordina i file del repository dando priorità a quelli rilevanti rispetto alla richiesta."""
+    if not query_hint or not query_hint.strip():
+        return rel_files
+
+    tokens = {
+        tok
+        for tok in re.findall(r"[a-zA-Z0-9_]{3,}", query_hint.lower())
+        if tok not in {"the", "and", "con", "per", "una", "nel", "della", "del", "che", "come", "file"}
+    }
+
+    code_exts = {".py", ".ts", ".tsx", ".js", ".jsx", ".sql"}
+
+    def _score(rel: str) -> tuple[int, int, str]:
+        lower = rel.lower()
+        p = Path(lower)
+        stem_tokens = set(re.findall(r"[a-zA-Z0-9_]{3,}", lower))
+        overlap = len(tokens & stem_tokens)
+        substr_hits = sum(1 for t in tokens if t in lower)
+        is_code = 1 if p.suffix in code_exts else 0
+        # Punteggio più alto -> ordinato prima (negativo per sort asc)
+        return (-(overlap * 5 + substr_hits * 2 + is_code), len(p.parts), rel)
+
+    return sorted(rel_files, key=_score)
+
+
 def load_repo_context(
     db: Session,
     project_id: str,
     settings: Optional[Settings] = None,
+    selected_files: Optional[List[str]] = None,
+    query_hint: Optional[str] = None,
 ) -> RepoContext:
-    """Carica il contenuto sicuro (sola lettura) dei file consentiti del repository."""
+    """Carica il contenuto sicuro (sola lettura) dei file consentiti del repository.
+
+    - Se `selected_files` è fornito, legge solo i file esplicitamente scelti (validati in sicurezza).
+    - Altrimenti seleziona i file più rilevanti rispetto a `query_hint` fino a `max_repo_context_files`.
+    """
     cfg = settings or get_settings()
     project, repo_path = resolve_authorized_repo_path(db, project_id, cfg)
-    rel_files = _list_repo_safe_files(repo_path, cfg.max_repo_context_files, cfg.max_repo_file_bytes)
+
+    if selected_files:
+        candidate_files: List[str] = []
+        seen: set[str] = set()
+        for raw_rel in selected_files:
+            clean = raw_rel.strip().replace("\\", "/").lstrip("/")
+            if not clean or ".." in Path(clean).parts or clean in seen:
+                continue
+            abs_file = (repo_path / clean).resolve()
+            if abs_file.is_file() and is_safe_repo_file(abs_file, repo_path):
+                try:
+                    if abs_file.stat().st_size <= cfg.max_repo_file_bytes:
+                        seen.add(clean)
+                        candidate_files.append(clean)
+                except OSError:
+                    continue
+            if len(candidate_files) >= cfg.max_repo_context_files:
+                break
+        rel_files = candidate_files
+    else:
+        all_safe = _list_repo_safe_files(repo_path, cfg.max_repo_context_files * 8, cfg.max_repo_file_bytes)
+        ranked = _rank_files_by_relevance(all_safe, query_hint)
+        rel_files = ranked[: cfg.max_repo_context_files]
 
     files_map: Dict[str, str] = {}
     for rel in rel_files:
@@ -313,7 +379,7 @@ def build_isolated_unified_diff(
                 difflib.unified_diff(
                     old_lines,
                     new_lines,
-                    fromfile=f"a/{rel}",
+                    fromfile="/dev/null" if status == "added" else f"a/{rel}",
                     tofile=f"b/{rel}",
                     n=3,
                 )

@@ -18,7 +18,6 @@ interface UnifiedSidebarProps {
   health: HealthResponse | null;
   mobileOpen: boolean;
   onCloseMobile: () => void;
-  extraContent?: React.ReactNode;
 }
 
 const PRIMARY_NAV = [
@@ -39,7 +38,6 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = ({
   health,
   mobileOpen,
   onCloseMobile,
-  extraContent,
 }) => {
   const sidebarBody = (
     <div className="flex h-full flex-col bg-gradient-to-b from-[#F7F5FF] to-[#F3F0FF] border-r border-[#EAE6FA] px-3.5 py-5">
@@ -110,9 +108,7 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = ({
         ))}
       </nav>
 
-      {/* Slot facoltativo (es. lista conversazioni nella vista Chat) */}
-      {extraContent && <div className="mt-4 flex-1 min-h-0 overflow-hidden flex flex-col">{extraContent}</div>}
-      {!extraContent && <div className="flex-1" />}
+      <div className="flex-1" />
 
       {/* Stato connessione / provider in fondo alla sidebar */}
       <div className="mt-4 rounded-2xl border border-[#E5DFFA] bg-white/80 p-3 shadow-card">

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from functools import lru_cache
 from pathlib import Path
-from typing import List
+from typing import List, Optional
 
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -45,6 +45,10 @@ class Settings(BaseSettings):
     llm_model_critic: str = Field(default="")
     llm_model_judge: str = Field(default="")
 
+    # Listino prezzi configurabile (USD per 1M token) per Gemini, Claude, OpenRouter, Ollama (0.0), ecc.
+    llm_price_input_per_1m: Optional[float] = Field(default=None, ge=0.0)
+    llm_price_output_per_1m: Optional[float] = Field(default=None, ge=0.0)
+
     # Persistenza SQLite
     database_url: str = Field(default="sqlite:///./data/agentdebate.db")
 
@@ -64,6 +68,8 @@ class Settings(BaseSettings):
 
     # Verifica tecnica isolata (solo in workspace temporaneo copiato, mai sul repo sorgente)
     enable_sandbox_verification: bool = Field(default=False)
+    sandbox_execution_mode: str = Field(default="local")  # local | docker
+    sandbox_docker_image: str = Field(default="python:3.12-slim")
     verification_timeout_seconds: int = Field(default=25)
 
     # Delay simulato nel MockProvider (in secondi, 0 nei test per rapidità)

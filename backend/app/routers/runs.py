@@ -1,18 +1,26 @@
-"""API per singole run: stato, annullamento, patch diff, vista dibattito e replay."""
+"""API per singole run (sia Chat sia Esperimenti): stato, annullamento, patch diff, dibattito e replay."""
 
 from __future__ import annotations
 
 import json
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import PlainTextResponse
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.config import AGENT_DISPLAY_NAMES
 from app.database import get_db
-from app.models import AgentDecision, Conversation, PatchArtifact, Project, Run, RunEvent
+from app.models import (
+    AgentDecision,
+    Conversation,
+    Experiment,
+    PatchArtifact,
+    Project,
+    Run,
+    RunEvent,
+)
 from app.schemas import (
     DebateDetailResponse,
     DebateRoundMessageOut,
@@ -20,6 +28,7 @@ from app.schemas import (
     JudgeVerdictOut,
     PatchArtifactOut,
     PatchFileSummary,
+    RefineRunResponse,
     ReplayResponse,
     RunSummaryOut,
     VerificationOut,
@@ -39,6 +48,7 @@ def _patch_to_out(patch: PatchArtifact) -> PatchArtifactOut:
     return PatchArtifactOut(
         id=patch.id,
         run_id=patch.run_id,
+        revision=int(patch.revision or 1),
         status=patch.status,
         source=patch.source,
         diff=patch.diff,
@@ -47,6 +57,23 @@ def _patch_to_out(patch: PatchArtifact) -> PatchArtifactOut:
         lines_removed=patch.lines_removed,
         created_at=patch.created_at,
     )
+
+
+def _resolve_run_context(db: Session, run: Run) -> tuple[str, Optional[str], Optional[str]]:
+    conv_title: Optional[str] = None
+    exp_name: Optional[str] = None
+    if run.conversation_id:
+        conv = db.get(Conversation, run.conversation_id)
+        conv_title = conv.title if conv else "Chat"
+    if run.experiment_id:
+        exp = db.get(Experiment, run.experiment_id)
+        exp_name = exp.name if exp else "Esperimento"
+
+    if exp_name:
+        return f"Esperimento: {exp_name}", conv_title, exp_name
+    if conv_title:
+        return f"Chat: {conv_title}", conv_title, None
+    return "Esecuzione", None, None
 
 
 @router.get("", response_model=List[RunSummaryOut])
@@ -81,26 +108,72 @@ def cancel_run(run_id: str, db: Session = Depends(get_db)) -> Dict[str, Any]:
     return {"run_id": run_id, "status": "cancelling" if signalled else "cancelled", "cancelled": True}
 
 
+@router.post("/{run_id}/refine", response_model=RefineRunResponse, status_code=status.HTTP_202_ACCEPTED)
+async def refine_run(run_id: str, db: Session = Depends(get_db)) -> RefineRunResponse:
+    """Richiede ad Agente Code una revisione v2 della proposta/patch secondo il verdetto del Judge."""
+    run = db.get(Run, run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail="Run non trovata.")
+    if orchestrator.is_running(run_id) or run.status not in {"completed"}:
+        raise HTTPException(
+            status_code=409,
+            detail="La run deve essere completata prima di avviare il raffinamento v2.",
+        )
+    decision = (
+        db.execute(select(AgentDecision).where(AgentDecision.run_id == run_id))
+        .scalars()
+        .first()
+    )
+    if decision is None or decision.judge_verdict != "changes_requested":
+        raise HTTPException(
+            status_code=400,
+            detail="Il raffinamento v2 è disponibile quando Agente Judge restituisce 'changes_requested'.",
+        )
+
+    next_rev = int(run.refinement_count or 0) + 2
+    orchestrator.start_refinement_background(run_id)
+    return RefineRunResponse(run_id=run_id, status="refining", revision=next_rev)
+
+
+@router.get("/{run_id}/patches", response_model=List[PatchArtifactOut])
+def get_run_patches(run_id: str, db: Session = Depends(get_db)) -> List[PatchArtifactOut]:
+    run = db.get(Run, run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail="Run non trovata.")
+    rows = (
+        db.execute(
+            select(PatchArtifact)
+            .where(PatchArtifact.run_id == run_id)
+            .order_by(PatchArtifact.revision.asc(), PatchArtifact.created_at.asc())
+        )
+        .scalars()
+        .all()
+    )
+    return [_patch_to_out(p) for p in rows]
+
+
 @router.get("/{run_id}/patch")
 def get_run_patch(
     run_id: str,
     format: str = Query(default="json"),
+    revision: Optional[int] = Query(default=None, ge=1),
     db: Session = Depends(get_db),
 ):
     run = db.get(Run, run_id)
     if run is None:
         raise HTTPException(status_code=404, detail="Run non trovata.")
-    patch = (
-        db.execute(select(PatchArtifact).where(PatchArtifact.run_id == run_id).limit(1))
-        .scalars()
-        .first()
-    )
+    stmt = select(PatchArtifact).where(PatchArtifact.run_id == run_id)
+    if revision is not None:
+        stmt = stmt.where(PatchArtifact.revision == revision)
+    stmt = stmt.order_by(PatchArtifact.revision.desc(), PatchArtifact.created_at.desc()).limit(1)
+    patch = db.execute(stmt).scalars().first()
     if patch is None:
         if format == "raw":
             raise HTTPException(status_code=404, detail="Nessuna patch prodotta per questa run.")
         return PatchArtifactOut(
             id="none",
             run_id=run_id,
+            revision=1,
             status="not_applicable" if not run.project_id else "empty",
             source="none",
             diff="",
@@ -111,22 +184,23 @@ def get_run_patch(
         )
 
     if format == "raw":
+        suffix = f"_v{patch.revision}" if (patch.revision or 1) > 1 else ""
         return PlainTextResponse(
             content=patch.diff,
             media_type="text/x-diff; charset=utf-8",
-            headers={"Content-Disposition": f'attachment; filename="{run_id}.diff"'},
+            headers={"Content-Disposition": f'attachment; filename="{run_id}{suffix}.diff"'},
         )
     return _patch_to_out(patch)
 
 
 @router.get("/{run_id}/debate", response_model=DebateDetailResponse)
 def get_run_debate(run_id: str, db: Session = Depends(get_db)) -> DebateDetailResponse:
-    """Ricostruisce la vista Dibattito direttamente dagli stessi eventi persistiti della chat."""
+    """Ricostruisce la vista Dibattito dagli eventi persistiti (sia per Chat sia per Esperimenti)."""
     run = db.get(Run, run_id)
     if run is None:
         raise HTTPException(status_code=404, detail="Run non trovata.")
 
-    conv = db.get(Conversation, run.conversation_id)
+    context_label, conv_title, exp_name = _resolve_run_context(db, run)
     project_name: Optional[str] = None
     if run.project_id:
         proj = db.get(Project, run.project_id)
@@ -137,11 +211,17 @@ def get_run_debate(run_id: str, db: Session = Depends(get_db)) -> DebateDetailRe
         .scalars()
         .first()
     )
-    patch = (
-        db.execute(select(PatchArtifact).where(PatchArtifact.run_id == run_id))
+    patches_rows = (
+        db.execute(
+            select(PatchArtifact)
+            .where(PatchArtifact.run_id == run_id)
+            .order_by(PatchArtifact.revision.asc(), PatchArtifact.created_at.asc())
+        )
         .scalars()
-        .first()
+        .all()
     )
+    patches_out = [_patch_to_out(p) for p in patches_rows]
+    latest_patch_out = patches_out[-1] if patches_out else None
     event_rows = (
         db.execute(
             select(RunEvent)
@@ -153,7 +233,8 @@ def get_run_debate(run_id: str, db: Session = Depends(get_db)) -> DebateDetailRe
     )
     events = [run_event_to_schema(e) for e in event_rows]
 
-    # Organizza round reali a partire dagli eventi persistiti
+    initial_proposal: Optional[DebateRoundMessageOut] = None
+    refinement_proposal: Optional[DebateRoundMessageOut] = None
     rounds_map: Dict[int, DebateRoundOut] = {}
     participants_seen: List[str] = []
     participant_status: Dict[str, str] = {}
@@ -172,13 +253,16 @@ def get_run_debate(run_id: str, db: Session = Depends(get_db)) -> DebateDetailRe
 
         elif etype == "debate_round_started":
             ridx = int(p.get("round_index", 1))
+            rev_participants = [
+                a for a in (p.get("participants") or []) if a in {"reviewer_a", "reviewer_b"}
+            ] or ["reviewer_a", "reviewer_b"]
             rounds_map.setdefault(
                 ridx,
                 DebateRoundOut(
                     round_index=ridx,
                     title=str(p.get("title") or f"Round {ridx}"),
                     status="in_progress",
-                    participants=list(p.get("participants") or []),
+                    participants=rev_participants,
                     messages=[],
                 ),
             )
@@ -197,12 +281,35 @@ def get_run_debate(run_id: str, db: Session = Depends(get_db)) -> DebateDetailRe
             if evt.actor not in participants_seen:
                 participants_seen.append(evt.actor)
             participant_status[evt.actor] = "completed"
+
+            msg_obj = DebateRoundMessageOut(
+                event_id=evt.id,
+                message_id=evt.message_id,
+                actor=evt.actor,
+                display_name=str(p.get("display_name") or AGENT_DISPLAY_NAMES.get(evt.actor, evt.actor)),
+                text=str(p.get("text") or ""),
+                timestamp=evt.timestamp,
+                is_demo=evt.is_demo,
+            )
+
+            # Blocco 1: proposta iniziale di Agente Code; eventuali revisioni v2+ in refinement_proposal
+            if evt.actor == "coding_agent":
+                rev = int(p.get("revision") or 1)
+                if rev > 1 or initial_proposal is not None:
+                    refinement_proposal = msg_obj
+                else:
+                    initial_proposal = msg_obj
+                continue
+
+            # Blocco 4: il verdetto del Judge è reso nella JudgeVerdictCard (nessuna duplicazione nell'ultimo round)
+            if evt.actor == "judge":
+                continue
+
+            # Blocco 2: Round 1..N riservati esclusivamente al confronto Research <-> Critic
             ridx = int(p.get("round_index") or 1)
             if ridx not in rounds_map:
                 default_title = (
-                    "Proposta iniziale"
-                    if run.selected_strategy == "direct"
-                    else ("Proposte e prime valutazioni" if ridx == 1 else f"Round {ridx}")
+                    "Valutazioni indipendenti" if ridx == 1 else f"Round {ridx}"
                 )
                 rounds_map[ridx] = DebateRoundOut(
                     round_index=ridx,
@@ -211,17 +318,7 @@ def get_run_debate(run_id: str, db: Session = Depends(get_db)) -> DebateDetailRe
                     participants=[evt.actor],
                     messages=[],
                 )
-            rounds_map[ridx].messages.append(
-                DebateRoundMessageOut(
-                    event_id=evt.id,
-                    message_id=evt.message_id,
-                    actor=evt.actor,
-                    display_name=str(p.get("display_name") or AGENT_DISPLAY_NAMES.get(evt.actor, evt.actor)),
-                    text=str(p.get("text") or ""),
-                    timestamp=evt.timestamp,
-                    is_demo=evt.is_demo,
-                )
-            )
+            rounds_map[ridx].messages.append(msg_obj)
             if evt.actor not in rounds_map[ridx].participants:
                 rounds_map[ridx].participants.append(evt.actor)
 
@@ -235,6 +332,9 @@ def get_run_debate(run_id: str, db: Session = Depends(get_db)) -> DebateDetailRe
             )
 
         elif etype == "judge_decision":
+            if "judge" not in participants_seen:
+                participants_seen.append("judge")
+            participant_status["judge"] = "completed"
             judge_decision = JudgeVerdictOut(
                 verdict=str(p.get("verdict") or "uncertain"),
                 summary=str(p.get("summary") or ""),
@@ -246,9 +346,7 @@ def get_run_debate(run_id: str, db: Session = Depends(get_db)) -> DebateDetailRe
         elif etype == "final_response":
             final_response = str(p.get("text") or "")
 
-    # Ordina i round cronologicamente per indice
     ordered_rounds = [rounds_map[k] for k in sorted(rounds_map.keys())]
-
     participants_list = [
         {
             "id": actor,
@@ -265,21 +363,40 @@ def get_run_debate(run_id: str, db: Session = Depends(get_db)) -> DebateDetailRe
         except json.JSONDecodeError:
             route_signals = {}
 
+    if run.conversation_id:
+        last_event_seq = int(
+            db.execute(
+                select(func.coalesce(func.max(RunEvent.seq), 0)).where(
+                    RunEvent.conversation_id == run.conversation_id
+                )
+            ).scalar_one()
+        )
+    else:
+        last_event_seq = events[-1].seq if events else 0
+
     return DebateDetailResponse(
         run=run_to_summary(run),
-        conversation_title=conv.title if conv else "Conversazione",
+        context_label=context_label,
+        conversation_title=conv_title,
+        experiment_name=exp_name,
         project_name=project_name,
         issue_difficulty=decision.issue_difficulty if decision else None,
         difficulty_reason=decision.difficulty_reason if decision else None,
         route_strategy=decision.route_strategy if decision else run.selected_strategy,
+        requested_strategy=decision.requested_strategy if decision else run.requested_strategy,
+        fallback_reason=decision.fallback_reason if decision else run.fallback_reason,
         route_reason=decision.route_reason if decision else None,
         route_signals=route_signals,
         participants=participants_list,
+        initial_proposal=initial_proposal,
+        refinement_proposal=refinement_proposal,
         rounds=ordered_rounds,
         verification=verification,
         judge_decision=judge_decision,
         final_response=final_response,
-        patch=_patch_to_out(patch) if patch else None,
+        patch=latest_patch_out,
+        patches=patches_out,
+        last_event_seq=last_event_seq,
     )
 
 
@@ -289,7 +406,7 @@ def get_run_replay(run_id: str, db: Session = Depends(get_db)) -> ReplayResponse
     run = db.get(Run, run_id)
     if run is None:
         raise HTTPException(status_code=404, detail="Run non trovata.")
-    conv = db.get(Conversation, run.conversation_id)
+    context_label, _, _ = _resolve_run_context(db, run)
     rows = (
         db.execute(
             select(RunEvent).where(RunEvent.run_id == run_id).order_by(RunEvent.seq.asc())
@@ -300,7 +417,7 @@ def get_run_replay(run_id: str, db: Session = Depends(get_db)) -> ReplayResponse
     events = [run_event_to_schema(r) for r in rows]
     return ReplayResponse(
         run=run_to_summary(run),
-        conversation_title=conv.title if conv else "Conversazione",
+        conversation_title=context_label,
         total_events=len(events),
         events=events,
     )

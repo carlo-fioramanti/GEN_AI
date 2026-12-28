@@ -3,9 +3,12 @@ import { useNavigate, useParams } from "react-router-dom";
 import {
   ChevronDown,
   ChevronUp,
+  FileCode2,
   FolderGit2,
+  History,
   Layers,
   MessageCircle,
+  MessageSquarePlus,
   Share2,
   Sparkles,
   Zap,
@@ -76,11 +79,18 @@ export const ChatPage: React.FC<ChatPageProps> = ({ health }) => {
   const [actionError, setActionError] = useState<string | null>(null);
   const [showTechTimeline, setShowTechTimeline] = useState(false);
   const [mobilePanelOpen, setMobilePanelOpen] = useState(false);
+  const [historyDrawerOpen, setHistoryDrawerOpen] = useState(false);
+  const [projectFiles, setProjectFiles] = useState<string[]>([]);
+  const [selectedFiles, setSelectedFiles] = useState<string[]>([]);
+  const [filePickerOpen, setFilePickerOpen] = useState(false);
+  const [fileFilter, setFileFilter] = useState("");
 
   // Patch drawer state
   const [patchDrawerOpen, setPatchDrawerOpen] = useState(false);
   const [patchLoading, setPatchLoading] = useState(false);
   const [activePatch, setActivePatch] = useState<PatchArtifactOut | null>(null);
+  const [activePatches, setActivePatches] = useState<PatchArtifactOut[]>([]);
+  const [refiningRunId, setRefiningRunId] = useState<string | null>(null);
 
   const {
     conversation,
@@ -123,6 +133,26 @@ export const ChatPage: React.FC<ChatPageProps> = ({ health }) => {
       setDebateMode(conversation.default_debate_mode);
     }
   }, [conversation?.id, conversation?.default_debate_mode]);
+
+  useEffect(() => {
+    const pid = conversation?.project_id;
+    if (!pid) {
+      setProjectFiles([]);
+      setSelectedFiles([]);
+      setFilePickerOpen(false);
+      return;
+    }
+    api
+      .getProjectFiles(pid)
+      .then((res) => {
+        setProjectFiles(res.files);
+        setSelectedFiles((prev) => prev.filter((f) => res.files.includes(f)));
+      })
+      .catch(() => {
+        setProjectFiles([]);
+        setSelectedFiles([]);
+      });
+  }, [conversation?.project_id]);
 
   const handleNewChat = async (projectId: string | null = null, mode: DebateMode = debateMode) => {
     setActionError(null);
@@ -201,6 +231,7 @@ export const ChatPage: React.FC<ChatPageProps> = ({ health }) => {
         content,
         debate_mode: modeToUse,
         force_verification: forceVerification,
+        selected_files: selectedFiles.length > 0 ? selectedFiles : undefined,
       });
 
       // Aggiorna la lista conversazioni (titolo generato dal primo messaggio)
@@ -226,12 +257,31 @@ export const ChatPage: React.FC<ChatPageProps> = ({ health }) => {
     setPatchDrawerOpen(true);
     setPatchLoading(true);
     try {
-      const data = await api.getRunPatch(runId);
-      setActivePatch(data);
+      const [latest, allRevs] = await Promise.all([
+        api.getRunPatch(runId),
+        api.getRunPatches(runId).catch(() => [] as PatchArtifactOut[]),
+      ]);
+      setActivePatch(latest);
+      setActivePatches(allRevs);
     } catch {
       setActivePatch(null);
+      setActivePatches([]);
     } finally {
       setPatchLoading(false);
+    }
+  };
+
+  const handleRequestRefinement = async (runId: string) => {
+    setActionError(null);
+    setRefiningRunId(runId);
+    try {
+      await api.refineRun(runId);
+    } catch (err) {
+      setActionError(
+        err instanceof Error ? err.message : "Impossibile avviare la revisione v2."
+      );
+    } finally {
+      setRefiningRunId(null);
     }
   };
 
@@ -288,6 +338,33 @@ export const ChatPage: React.FC<ChatPageProps> = ({ health }) => {
       }
       headerActions={
         <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setHistoryDrawerOpen((v) => !v)}
+            aria-expanded={historyDrawerOpen}
+            className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-[12.5px] font-semibold transition ${
+              historyDrawerOpen
+                ? "border-[#6D4BE8] bg-[#EFEAFF] text-[#5535CC]"
+                : "border-[#E6E1F8] bg-white text-[#3F3A60] hover:bg-[#F5F1FF]"
+            }`}
+          >
+            <History className="h-4 w-4 text-[#6D4BE8]" />
+            <span>Storico</span>
+            <span className="rounded-full bg-[#EFEAFF] px-1.5 py-0.2 text-[11px] font-bold text-[#5535CC]">
+              {conversations.length}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void handleNewChat()}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-[#6D4BE8] px-3 py-1.5 text-[12.5px] font-semibold text-white hover:bg-[#5938D4] transition"
+            title="Nuova conversazione"
+          >
+            <MessageSquarePlus className="h-4 w-4" />
+            <span className="hidden sm:inline">Nuova</span>
+          </button>
+
           <label className="hidden sm:inline-flex items-center gap-1.5 rounded-xl border border-[#E6E1F8] bg-[#FAF9FF] px-2.5 py-1.5 text-[12.5px] text-[#3F3A60]">
             <FolderGit2 className="h-4 w-4 text-[#6D4BE8]" />
             <select
@@ -304,22 +381,137 @@ export const ChatPage: React.FC<ChatPageProps> = ({ health }) => {
               ))}
             </select>
           </label>
+
+          {conversation?.project_id && projectFiles.length > 0 && (
+            <div className="relative hidden sm:block">
+              <button
+                type="button"
+                onClick={() => setFilePickerOpen((v) => !v)}
+                aria-expanded={filePickerOpen}
+                className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-[12px] font-semibold transition ${
+                  selectedFiles.length > 0
+                    ? "border-[#6D4BE8] bg-[#EFEAFF] text-[#5535CC]"
+                    : "border-[#E6E1F8] bg-white text-[#3F3A60] hover:bg-[#F5F1FF]"
+                }`}
+                title="Filtra i file inclusi nel contesto di Agente Code"
+              >
+                <FileCode2 className="h-3.5 w-3.5 text-[#6D4BE8]" />
+                <span>
+                  {selectedFiles.length > 0
+                    ? `${selectedFiles.length} file selezionati`
+                    : "File (auto)"}
+                </span>
+              </button>
+
+              {filePickerOpen && (
+                <div className="absolute right-0 top-10 z-40 w-72 rounded-2xl border border-[#E6E1F8] bg-white p-3 shadow-soft">
+                  <div className="flex items-center justify-between gap-2 pb-2 border-b border-[#F2EFFB]">
+                    <span className="text-[11.5px] font-bold uppercase tracking-wider text-[#6D6890]">
+                      File nel contesto ({projectFiles.length})
+                    </span>
+                    {selectedFiles.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setSelectedFiles([])}
+                        className="text-[11px] font-semibold text-[#6D4BE8] hover:underline"
+                      >
+                        Auto (tutti)
+                      </button>
+                    )}
+                  </div>
+                  <input
+                    type="text"
+                    value={fileFilter}
+                    onChange={(e) => setFileFilter(e.target.value)}
+                    placeholder="Filtra percorso file..."
+                    className="mt-2 w-full rounded-lg border border-[#E6E1F8] bg-[#FAF9FF] px-2.5 py-1.5 text-[12px] focus:border-[#6D4BE8] focus:bg-white focus:outline-none"
+                  />
+                  <div className="mt-2 max-h-48 overflow-y-auto space-y-1">
+                    {projectFiles
+                      .filter((f) =>
+                        fileFilter.trim()
+                          ? f.toLowerCase().includes(fileFilter.trim().toLowerCase())
+                          : true
+                      )
+                      .map((f) => {
+                        const checked = selectedFiles.includes(f);
+                        return (
+                          <label
+                            key={f}
+                            className="flex items-center gap-2 rounded-lg px-2 py-1 text-[12px] hover:bg-[#F7F4FF] cursor-pointer"
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() =>
+                                setSelectedFiles((prev) =>
+                                  prev.includes(f)
+                                    ? prev.filter((x) => x !== f)
+                                    : [...prev, f]
+                                )
+                              }
+                              className="h-3.5 w-3.5 accent-[#6D4BE8]"
+                            />
+                            <span className="font-mono text-[#232042] truncate">{f}</span>
+                          </label>
+                        );
+                      })}
+                  </div>
+                  <p className="mt-2 text-[11px] text-[#7D789F]">
+                    Nessuna spunta = selezione automatica dei file più rilevanti per il prompt.
+                  </p>
+                </div>
+              )}
+            </div>
+          )}
         </div>
       }
-      sidebarExtra={
-        <ConversationSidebar
-          conversations={conversations}
-          activeId={activeConvId}
-          onSelect={(id) => {
-            setActiveConvId(id);
-            navigate(`/chat/${id}`);
-          }}
-          onNewChat={() => void handleNewChat()}
-          onDelete={(id) => void handleDeleteChat(id)}
-        />
-      }
     >
-      <div className="mx-auto flex h-full max-w-[1440px] flex-col xl:flex-row">
+      <div className="relative mx-auto flex h-full max-w-[1440px] flex-col xl:flex-row">
+        {/* Pannello storico conversazioni dedicato alla sola pagina Chat */}
+        {historyDrawerOpen && (
+          <>
+            <aside
+              aria-label="Storico conversazioni chat"
+              className="hidden lg:block lg:w-[272px] lg:shrink-0 lg:border-r lg:border-[#ECE9F8] h-full overflow-hidden"
+            >
+              <ConversationSidebar
+                conversations={conversations}
+                activeId={activeConvId}
+                onSelect={(id) => {
+                  setActiveConvId(id);
+                  navigate(`/chat/${id}`);
+                }}
+                onNewChat={() => void handleNewChat()}
+                onDelete={(id) => void handleDeleteChat(id)}
+                onClose={() => setHistoryDrawerOpen(false)}
+              />
+            </aside>
+            <div className="fixed inset-0 z-40 flex lg:hidden" role="dialog" aria-modal="true">
+              <div
+                className="fixed inset-0 bg-[#171630]/30 backdrop-blur-[2px]"
+                onClick={() => setHistoryDrawerOpen(false)}
+              />
+              <div className="relative z-10 h-full w-[288px] max-w-[85vw] shadow-2xl">
+                <ConversationSidebar
+                  conversations={conversations}
+                  activeId={activeConvId}
+                  onSelect={(id) => {
+                    setActiveConvId(id);
+                    navigate(`/chat/${id}`);
+                    setHistoryDrawerOpen(false);
+                  }}
+                  onNewChat={() => {
+                    void handleNewChat();
+                    setHistoryDrawerOpen(false);
+                  }}
+                  onDelete={(id) => void handleDeleteChat(id)}
+                  onClose={() => setHistoryDrawerOpen(false)}
+                />
+              </div>
+            </div>
+          </>
+        )}
         {/* Colonna centrale: timeline chat + composer fisso in basso */}
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
           {/* Selettore repository e pannello sessione/agenti collassabile su mobile/tablet (< xl) */}
@@ -428,6 +620,8 @@ export const ChatPage: React.FC<ChatPageProps> = ({ health }) => {
                 activeActor={session.activeActor}
                 isRunning={session.isRunning}
                 onOpenPatch={(rid) => void handleOpenPatch(rid)}
+                onRequestRefinement={(rid) => void handleRequestRefinement(rid)}
+                refiningRunId={refiningRunId}
                 showTechnicalTimeline={showTechTimeline}
               />
             )}
@@ -480,6 +674,7 @@ export const ChatPage: React.FC<ChatPageProps> = ({ health }) => {
 
       <PatchDiffPanel
         patch={activePatch}
+        patches={activePatches}
         loading={patchLoading}
         open={patchDrawerOpen}
         onClose={() => setPatchDrawerOpen(false)}

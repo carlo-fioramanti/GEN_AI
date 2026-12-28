@@ -44,7 +44,22 @@ def _estimate_tokens_fallback(text: str) -> int:
     return max(1, int(len(text) / 4))
 
 
-def _compute_cost(model: str, input_tokens: int, output_tokens: int) -> Optional[float]:
+def _compute_cost(
+    model: str,
+    input_tokens: int,
+    output_tokens: int,
+    settings: Optional[Settings] = None,
+) -> Optional[float]:
+    if (
+        settings is not None
+        and settings.llm_price_input_per_1m is not None
+        and settings.llm_price_output_per_1m is not None
+    ):
+        return round(
+            (input_tokens / 1_000_000.0) * settings.llm_price_input_per_1m
+            + (output_tokens / 1_000_000.0) * settings.llm_price_output_per_1m,
+            6,
+        )
     key = model.strip().lower()
     for known, (inp_price, out_price) in KNOWN_PRICING_PER_MILLION.items():
         if key == known or key.startswith(f"{known}-"):
@@ -255,7 +270,7 @@ class OpenAICompatibleProvider(LLMProvider):
             return UsageStats(
                 input_tokens=inp,
                 output_tokens=out,
-                cost_usd=_compute_cost(model, inp, out),
+                cost_usd=_compute_cost(model, inp, out, self._settings),
                 measurement_source="provider_reported",
             )
         inp = _estimate_tokens_fallback(prompt_text)
@@ -263,7 +278,7 @@ class OpenAICompatibleProvider(LLMProvider):
         return UsageStats(
             input_tokens=inp,
             output_tokens=out,
-            cost_usd=_compute_cost(model, inp, out),
+            cost_usd=_compute_cost(model, inp, out, self._settings),
             measurement_source="estimated",
         )
 
@@ -307,6 +322,77 @@ class OpenAICompatibleProvider(LLMProvider):
                 is_demo=False,
             )
 
+    def _wrap_delta_filtering_proposed_files(self, on_delta: DeltaCallback) -> DeltaCallback:
+        """Sopprime dallo streaming live i blocchi grezzi ```proposed_file:...``` così restano solo nel diff panel."""
+        if on_delta is None:
+            return None
+        marker = "```proposed_file:"
+        buffer = ""
+        suppressing = False
+
+        async def _filtered(delta: str) -> None:
+            nonlocal buffer, suppressing
+            if suppressing:
+                return
+            buffer += delta
+            idx = buffer.find(marker)
+            if idx != -1:
+                prefix = buffer[:idx]
+                suppressing = True
+                buffer = ""
+                if prefix:
+                    await on_delta(prefix)
+                return
+            # Mantieni solo la coda potenzialmente prefisso di `marker`
+            keep = len(marker) - 1
+            if len(buffer) > keep:
+                to_send = buffer[:-keep]
+                buffer = buffer[-keep:]
+                await on_delta(to_send)
+
+        return _filtered
+    def _extract_and_strip_proposed_files(
+        self,
+        raw: str,
+        repo_context: Optional[RepoContext],
+    ) -> Tuple[Dict[str, str], str]:
+        """Estrae i blocchi ```proposed_file:...``` (supportando anche nuovi file) e li rimuove dal testo pubblico."""
+        if not repo_context:
+            return {}, raw
+
+        from pathlib import Path
+        from app.services.repo_service import (
+            ALLOWED_TEXT_EXTENSIONS,
+            BLOCKED_EXTENSIONS,
+            BLOCKED_FILENAMES,
+        )
+
+        proposed_files: Dict[str, str] = {}
+        pattern = re.compile(r"```proposed_file:([^\n`]+)\r?\n(.*?)```", flags=re.DOTALL)
+        for match in pattern.finditer(raw):
+            rel_path = match.group(1).strip().replace("\\", "/").lstrip("/")
+            if not rel_path or ".." in Path(rel_path).parts:
+                continue
+            name_lower = Path(rel_path).name.lower()
+            if name_lower in BLOCKED_FILENAMES or name_lower.startswith(".env."):
+                continue
+            ext = Path(rel_path).suffix.lower()
+            if ext in BLOCKED_EXTENSIONS:
+                continue
+            if ext and ext not in ALLOWED_TEXT_EXTENSIONS:
+                continue
+            proposed_files[rel_path] = match.group(2)
+
+        cleaned = pattern.sub("", raw).strip()
+        cleaned = re.sub(r"\n{3,}", "\n\n", cleaned).strip()
+        if proposed_files and not cleaned:
+            files_csv = ", ".join(f"`{p}`" for p in proposed_files)
+            cleaned = (
+                f"Ho preparato una proposta di patch sui file {files_csv} in workspace isolato. "
+                "Apri il pannello diff per ispezionare ed esportare le modifiche."
+            )
+        return proposed_files, cleaned
+
     async def run_coding_agent(
         self,
         prompt: str,
@@ -321,9 +407,9 @@ class OpenAICompatibleProvider(LLMProvider):
             system_msg = (
                 "Sei Agente Code, un ingegnere software senior. Rispondi in italiano in modo conciso e chiaro. "
                 "Hai accesso in sola lettura ai file del repository elencati. "
-                "Se proponi modifiche a uno o più file esistenti, includi alla fine della risposta un blocco:\n"
+                "Se proponi modifiche a file esistenti oppure la creazione di nuovi file, includi alla fine della risposta un blocco:\n"
                 "```proposed_file:percorso/file.py\n<contenuto completo aggiornato>\n```\n"
-                "Non inventare percorsi fuori dal repository e non affermare di aver già applicato modifiche su disco."
+                "Non inventare percorsi fuori dal repository (`..`) e non affermare di aver già applicato modifiche su disco."
             )
             user_content = f"Repository `{repo_context.project_name}`:\n{files_blob}\n\nRichiesta:\n{prompt}"
         else:
@@ -343,20 +429,14 @@ class OpenAICompatibleProvider(LLMProvider):
             "coding_agent",
             messages,
             stream=True,
-            on_delta=on_delta,
+            on_delta=self._wrap_delta_filtering_proposed_files(on_delta) if repo_context else on_delta,
             max_tokens=1800,
         )
 
-        proposed_files: Dict[str, str] = {}
-        if repo_context:
-            pattern = re.compile(r"```proposed_file:([^\n`]+)\n(.*?)```", flags=re.DOTALL)
-            for match in pattern.finditer(raw):
-                rel_path = match.group(1).strip().replace("\\", "/")
-                if rel_path in repo_context.files:
-                    proposed_files[rel_path] = match.group(2)
+        proposed_files, clean_message = self._extract_and_strip_proposed_files(raw, repo_context)
 
         return CodingResult(
-            public_message=raw,
+            public_message=clean_message,
             proposed_files=proposed_files,
             notes="Proposta generata da provider LLM reale.",
             usage=usage,
@@ -511,4 +591,68 @@ class OpenAICompatibleProvider(LLMProvider):
             stream=True,
             on_delta=on_delta,
             max_tokens=1000,
+        )
+
+    async def refine_coding_proposal(
+        self,
+        prompt: str,
+        previous_proposal: str,
+        previous_diff: Optional[str],
+        judge_result: JudgeResult,
+        repo_context: Optional[RepoContext],
+        on_delta: DeltaCallback = None,
+    ) -> CodingResult:
+        issues_txt = "\n".join(f"- {iss}" for iss in judge_result.issues) or "- Nessuna nota specifica"
+        diff_ctx = f"\n\nPatch v1 precedente:\n```diff\n{previous_diff}\n```" if previous_diff else ""
+        if repo_context and repo_context.files:
+            files_blob = "\n\n".join(
+                f"=== FILE: {path} ===\n{content}" for path, content in repo_context.files.items()
+            )
+            system_msg = (
+                "Sei Agente Code. Produci la **revisione v2** correggendo tutte le criticità segnalate da Agente Judge. "
+                "Rispondi in italiano in modo chiaro e conciso. "
+                "Per ogni file modificato o creato, includi alla fine della risposta un blocco:\n"
+                "```proposed_file:percorso/file.py\n<contenuto completo aggiornato>\n```\n"
+                "Non usare percorsi fuori dal repository (`..`)."
+            )
+            user_content = (
+                f"Repository `{repo_context.project_name}`:\n{files_blob}\n\n"
+                f"Richiesta originale:\n{prompt}\n\n"
+                f"Proposta v1:\n{previous_proposal}{diff_ctx}\n\n"
+                f"Verdetto Judge ({judge_result.verdict}): {judge_result.summary}\n"
+                f"Criticità da risolvere:\n{issues_txt}\n"
+                f"Azione consigliata: {judge_result.suggested_action}"
+            )
+        else:
+            system_msg = (
+                "Sei Agente Code. Produci la **revisione v2** del codice in italiano, correggendo tutte "
+                "le criticità segnalate da Agente Judge. Includi il codice Python completo e aggiornato."
+            )
+            user_content = (
+                f"Richiesta originale:\n{prompt}\n\n"
+                f"Proposta v1:\n{previous_proposal}\n\n"
+                f"Verdetto Judge ({judge_result.verdict}): {judge_result.summary}\n"
+                f"Criticità da risolvere:\n{issues_txt}\n"
+                f"Azione consigliata: {judge_result.suggested_action}"
+            )
+
+        messages = [
+            {"role": "system", "content": system_msg},
+            {"role": "user", "content": user_content},
+        ]
+        raw, usage = await self._chat_completion(
+            "coding_agent",
+            messages,
+            stream=True,
+            on_delta=self._wrap_delta_filtering_proposed_files(on_delta) if repo_context else on_delta,
+            max_tokens=1800,
+        )
+
+        proposed_files, clean_message = self._extract_and_strip_proposed_files(raw, repo_context)
+        return CodingResult(
+            public_message=clean_message,
+            proposed_files=proposed_files,
+            notes="Revisione v2 generata da provider LLM reale.",
+            usage=usage,
+            is_demo=False,
         )

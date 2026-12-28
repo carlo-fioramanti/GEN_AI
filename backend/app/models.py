@@ -1,4 +1,4 @@
-"""Modelli ORM SQLAlchemy per persistenza di chat, run, eventi, patch, dataset, esperimenti e configurazioni."""
+"""Modelli ORM SQLAlchemy per persistenza di chat, esperimenti, run, eventi, patch, dataset e configurazioni."""
 
 from __future__ import annotations
 
@@ -73,6 +73,7 @@ class Dataset(Base):
     description: Mapped[str] = mapped_column(Text, default="")
     source_format: Mapped[str] = mapped_column(String(24), default="jsonl")
     has_ground_truth: Mapped[bool] = mapped_column(Boolean, default=False)
+    has_executable_tests: Mapped[bool] = mapped_column(Boolean, default=False)
     item_count: Mapped[int] = mapped_column(Integer, default=0)
     is_demo: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
@@ -89,6 +90,10 @@ class DatasetItem(Base):
     prompt: Mapped[str] = mapped_column(Text, nullable=False)
     expected_answer: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     expected_keywords_json: Mapped[str] = mapped_column(Text, default="[]")
+    # Test Python eseguibili (assert / def test_*) per calcolare Pass@1 reale in sandbox
+    test_code: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    entry_point: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
+    starter_code: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     difficulty_hint: Mapped[Optional[str]] = mapped_column(String(24), nullable=True)
     metadata_json: Mapped[str] = mapped_column(Text, default="{}")
 
@@ -97,12 +102,14 @@ class Experiment(Base):
     __tablename__ = "experiments"
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    comparison_group_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True, index=True)
     name: Mapped[str] = mapped_column(String(180), nullable=False)
     dataset_id: Mapped[str] = mapped_column(
         String(64), ForeignKey("datasets.id", ondelete="CASCADE"), nullable=False, index=True
     )
     strategy: Mapped[str] = mapped_column(String(32), nullable=False)  # direct|always|adaptive|verify
     max_items: Mapped[int] = mapped_column(Integer, default=5)
+    max_refinement_cycles: Mapped[int] = mapped_column(Integer, default=0)
     status: Mapped[str] = mapped_column(String(24), default="queued")
     completed_items: Mapped[int] = mapped_column(Integer, default=0)
     total_items: Mapped[int] = mapped_column(Integer, default=0)
@@ -117,10 +124,11 @@ class Run(Base):
     __tablename__ = "runs"
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
-    conversation_id: Mapped[str] = mapped_column(
-        String(64), ForeignKey("conversations.id", ondelete="CASCADE"), nullable=False, index=True
+    # Disaccoppiamento Chat <-> Esperimenti: NULL per le run di esperimento, valorizzato per la Chat
+    conversation_id: Mapped[Optional[str]] = mapped_column(
+        String(64), ForeignKey("conversations.id", ondelete="CASCADE"), nullable=True, index=True
     )
-    user_message_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    user_message_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     project_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     experiment_id: Mapped[Optional[str]] = mapped_column(
         String(64), ForeignKey("experiments.id", ondelete="SET NULL"), nullable=True, index=True
@@ -133,9 +141,19 @@ class Run(Base):
     task_prompt: Mapped[str] = mapped_column(Text, default="")
     debate_mode: Mapped[str] = mapped_column(String(24), default="auto")  # auto|always|never
     force_verification: Mapped[bool] = mapped_column(Boolean, default=False)
-    selected_strategy: Mapped[Optional[str]] = mapped_column(
-        String(32), nullable=True
-    )  # direct|debate_judge|debate_judge_verify
+    selected_files_json: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    max_refinement_cycles: Mapped[int] = mapped_column(Integer, default=0)
+    refinement_count: Mapped[int] = mapped_column(Integer, default=0)
+
+    # Distinzione esplicita tra:
+    # - configured_strategy: politica scelta dall'utente/esperimento (direct|always|adaptive|verify)
+    # - requested_strategy: ramo teorico individuato dal router (direct|debate_judge|debate_judge_verify)
+    # - selected_strategy: ramo EFFETTIVAMENTE eseguito (degrada a debate_judge se verifica non disponibile)
+    configured_strategy: Mapped[str] = mapped_column(String(32), default="adaptive", index=True)
+    requested_strategy: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    selected_strategy: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    fallback_reason: Mapped[Optional[str]] = mapped_column(String(80), nullable=True)
+
     status: Mapped[str] = mapped_column(String(24), default="queued", index=True)
 
     provider: Mapped[str] = mapped_column(String(40), default="mock")
@@ -150,9 +168,13 @@ class Run(Base):
     latency_ms: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     total_rounds: Mapped[int] = mapped_column(Integer, default=0)
 
-    # Campi per accuracy reale: popolati SOLO quando esiste ground truth nel dataset
+    # Valutazione reale: distingue Pass@1 su test unitari da match euristico keyword
     ground_truth: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     predicted_correctness: Mapped[Optional[bool]] = mapped_column(Boolean, nullable=True)
+    evaluation_method: Mapped[str] = mapped_column(
+        String(32), default="none"
+    )  # unit_tests|keyword_heuristic|none
+    evaluation_details_json: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
 
     error: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
@@ -161,11 +183,11 @@ class Run(Base):
 
 class RunEvent(Base):
     __tablename__ = "run_events"
-    __table_args__ = (UniqueConstraint("conversation_id", "seq", name="uq_conversation_seq"),)
+    __table_args__ = (UniqueConstraint("run_id", "seq", name="uq_run_seq"),)
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
-    conversation_id: Mapped[str] = mapped_column(
-        String(64), ForeignKey("conversations.id", ondelete="CASCADE"), nullable=False, index=True
+    conversation_id: Mapped[Optional[str]] = mapped_column(
+        String(64), ForeignKey("conversations.id", ondelete="CASCADE"), nullable=True, index=True
     )
     run_id: Mapped[str] = mapped_column(
         String(64), ForeignKey("runs.id", ondelete="CASCADE"), nullable=False, index=True
@@ -186,6 +208,7 @@ class PatchArtifact(Base):
     run_id: Mapped[str] = mapped_column(
         String(64), ForeignKey("runs.id", ondelete="CASCADE"), nullable=False, index=True
     )
+    revision: Mapped[int] = mapped_column(Integer, default=1)
     diff: Mapped[str] = mapped_column(Text, default="")
     files_json: Mapped[str] = mapped_column(Text, default="[]")
     source: Mapped[str] = mapped_column(String(32), default="none")
@@ -207,6 +230,8 @@ class AgentDecision(Base):
     difficulty_score: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
     patch_features_json: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     route_strategy: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    requested_strategy: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    fallback_reason: Mapped[Optional[str]] = mapped_column(String(80), nullable=True)
     route_reason: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     route_signals_json: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     judge_verdict: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)

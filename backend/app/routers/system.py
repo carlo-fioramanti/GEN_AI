@@ -6,23 +6,38 @@ import json
 from typing import List
 from urllib.parse import urlparse
 
-from fastapi import APIRouter, Depends
-from sqlalchemy import func, select
+from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from app.config import AGENT_DISPLAY_NAMES, get_settings
 from app.database import get_db
-from app.models import AgentDecision, AppSettingsRecord, Run, RunEvent
+from app.models import (
+    AgentDecision,
+    AppSettingsRecord,
+    Conversation,
+    Dataset,
+    DatasetItem,
+    Experiment,
+    Message,
+    PatchArtifact,
+    Run,
+    RunEvent,
+)
 from app.providers import get_llm_provider
 from app.schemas import (
     AgentInfoOut,
     AppSettingsOut,
     AppSettingsUpdate,
+    ResetDatabaseRequest,
+    ResetDatabaseResponse,
     RouterConfigResponse,
     RouterDecisionLogItem,
     RouterPolicyConfig,
 )
-from app.services.repo_service import list_projects_out
+from app.services.experiment_service import experiment_runner
+from app.services.orchestrator import orchestrator
+from app.services.repo_service import list_projects_out, sync_allowed_projects
 from app.services.router_service import get_router_policy, save_router_policy
 
 router = APIRouter(prefix="/api", tags=["configuration"])
@@ -135,10 +150,14 @@ def get_router_config(db: Session = Depends(get_db)) -> RouterConfigResponse:
             RouterDecisionLogItem(
                 run_id=run.id,
                 conversation_id=run.conversation_id,
+                experiment_id=run.experiment_id,
                 task_prompt=run.task_prompt[:140],
                 debate_mode=run.debate_mode,
+                configured_strategy=run.configured_strategy or "adaptive",
                 issue_difficulty=dec.issue_difficulty,
+                requested_strategy=dec.requested_strategy or dec.route_strategy,
                 strategy=dec.route_strategy,
+                fallback_reason=dec.fallback_reason,
                 reason=dec.route_reason,
                 signals=signals,
                 timestamp=dec.created_at,
@@ -204,7 +223,14 @@ def get_app_settings(db: Session = Depends(get_db)) -> AppSettingsOut:
         max_run_tokens=cfg.max_run_tokens,
         max_run_duration_seconds=cfg.max_run_duration_seconds,
         max_run_cost_usd=cfg.max_run_cost_usd,
+        custom_pricing_configured=(
+            cfg.llm_price_input_per_1m is not None and cfg.llm_price_output_per_1m is not None
+        ),
+        llm_price_input_per_1m=cfg.llm_price_input_per_1m,
+        llm_price_output_per_1m=cfg.llm_price_output_per_1m,
         enable_sandbox_verification=cfg.enable_sandbox_verification,
+        sandbox_execution_mode=cfg.sandbox_execution_mode,
+        sandbox_docker_image=cfg.sandbox_docker_image,
         compact_technical_events=bool(rec.compact_technical_events),
         projects=list_projects_out(db, cfg),
     )
@@ -225,3 +251,39 @@ def update_app_settings(
         rec.compact_technical_events = payload.compact_technical_events
     db.commit()
     return get_app_settings(db)
+
+
+@router.post("/settings/reset-database", response_model=ResetDatabaseResponse)
+def reset_local_database(
+    payload: ResetDatabaseRequest,
+    db: Session = Depends(get_db),
+) -> ResetDatabaseResponse:
+    """Ripulisce conversazioni, run, esperimenti e dataset locali preservando impostazioni e progetti allowlistati."""
+    if not payload.confirm:
+        raise HTTPException(
+            status_code=400,
+            detail="Conferma esplicita richiesta (`confirm: true`) per eseguire il reset del database locale.",
+        )
+
+    # Interrompe eventuali task attivi prima della pulizia
+    active_run_ids = db.execute(select(Run.id)).scalars().all()
+    for rid in active_run_ids:
+        orchestrator.cancel_run(rid)
+    active_exp_ids = db.execute(select(Experiment.id)).scalars().all()
+    for eid in active_exp_ids:
+        experiment_runner.cancel_experiment(eid)
+
+    deleted_counts = {
+        "run_events": db.execute(delete(RunEvent)).rowcount or 0,
+        "patch_artifacts": db.execute(delete(PatchArtifact)).rowcount or 0,
+        "agent_decisions": db.execute(delete(AgentDecision)).rowcount or 0,
+        "messages": db.execute(delete(Message)).rowcount or 0,
+        "runs": db.execute(delete(Run)).rowcount or 0,
+        "experiments": db.execute(delete(Experiment)).rowcount or 0,
+        "dataset_items": db.execute(delete(DatasetItem)).rowcount or 0,
+        "datasets": db.execute(delete(Dataset)).rowcount or 0,
+        "conversations": db.execute(delete(Conversation)).rowcount or 0,
+    }
+    db.commit()
+    sync_allowed_projects(db)
+    return ResetDatabaseResponse(status="reset", deleted=deleted_counts)

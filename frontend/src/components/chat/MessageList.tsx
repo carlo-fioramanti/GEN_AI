@@ -17,6 +17,8 @@ interface MessageListProps {
   activeActor: string | null;
   isRunning: boolean;
   onOpenPatch: (runId: string) => void;
+  onRequestRefinement?: (runId: string) => void;
+  refiningRunId?: string | null;
   showTechnicalTimeline?: boolean;
 }
 
@@ -26,6 +28,8 @@ export const MessageList: React.FC<MessageListProps> = ({
   activeActor,
   isRunning,
   onOpenPatch,
+  onRequestRefinement,
+  refiningRunId = null,
   showTechnicalTimeline = false,
 }) => {
   const bottomRef = useRef<HTMLDivElement | null>(null);
@@ -44,6 +48,7 @@ export const MessageList: React.FC<MessageListProps> = ({
         patchStatus: string | null;
         patchFilesCount: number;
         hasPatch: boolean;
+        hasRefinement: boolean;
         debateParticipants: string[];
       }
     > = {};
@@ -56,6 +61,7 @@ export const MessageList: React.FC<MessageListProps> = ({
           patchStatus: null,
           patchFilesCount: 0,
           hasPatch: false,
+          hasRefinement: false,
           debateParticipants: [],
         };
       }
@@ -66,6 +72,8 @@ export const MessageList: React.FC<MessageListProps> = ({
       } else if (evt.type === "patch_proposed") {
         entry.hasPatch = true;
         entry.patchFilesCount = Number(evt.payload.files_changed || 0);
+      } else if (evt.type === "refinement_started") {
+        entry.hasRefinement = true;
       } else if (evt.type === "patch_analyzed") {
         entry.patchStatus = String(evt.payload.status || "");
         if (typeof evt.payload.files_changed === "number" && evt.payload.files_changed > 0) {
@@ -174,6 +182,13 @@ export const MessageList: React.FC<MessageListProps> = ({
                 suggestedAction={
                   typeof p.suggested_action === "string" ? p.suggested_action : null
                 }
+                onRequestRefinement={
+                  onRequestRefinement && !isRunning
+                    ? () => onRequestRefinement(evt.run_id)
+                    : undefined
+                }
+                refining={refiningRunId === evt.run_id}
+                hasRefinement={Boolean(meta?.hasRefinement)}
               />
             </div>
           );

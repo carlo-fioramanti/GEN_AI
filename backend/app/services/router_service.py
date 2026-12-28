@@ -1,17 +1,10 @@
 """Router deterministico configurabile per la selezione della strategia multi-agente.
 
-Input:
-- `issue_difficulty` (low|medium|high|unknown)
-- `patch_analysis` (PatchAnalysisResult | None)
-- `user_override` (auto|always|never)
-- `force_verification` (bool)
-- `verification_available` (bool)
-- `policy` (RouterPolicyConfig)
-
-Output:
-- `strategy`: direct | debate_judge | debate_judge_verify
-- `reason`: motivazione leggibile e non sensibile
-- `signals`: dizionario trasparente dei segnali valutati
+Distingue in modo esplicito:
+- `requested_strategy`: strategia individuata dalle regole di rischio o dall'utente
+- `strategy`: strategia EFFETTIVAMENTE eseguibile; se `debate_judge_verify` è richiesta
+  ma `verification_available=False`, degrada esplicitamente a `debate_judge` con
+  `fallback_reason="verification_unavailable"`, evitando di inquinare le metriche di `Verifica`.
 """
 
 from __future__ import annotations
@@ -30,12 +23,14 @@ from app.services.patch_analyzer import PatchAnalysisResult
 
 @dataclass
 class RoutingDecision:
-    strategy: str  # direct | debate_judge | debate_judge_verify
+    strategy: str  # direct | debate_judge | debate_judge_verify (eseguita davvero)
+    requested_strategy: str  # direct | debate_judge | debate_judge_verify (richiesta)
     reason: str
     signals: Dict[str, Any] = field(default_factory=dict)
     user_override: str = "auto"
     verification_requested: bool = False
     verification_fallback: bool = False
+    fallback_reason: Optional[str] = None
 
 
 def get_router_policy(db: Session) -> RouterPolicyConfig:
@@ -90,32 +85,40 @@ def decide_route(
     if override == "never":
         return RoutingDecision(
             strategy="direct",
+            requested_strategy="direct",
             reason="Modalità 'Mai' selezionata dall'utente: risposta diretta di Agente Code senza dibattito né Judge.",
             signals=signals,
             user_override=override,
         )
 
-    # 2. Override esplicito SEMPRE -> forza dibattito (+ verifica solo se richiesta esplicitamente)
+    # 2. Override esplicito SEMPRE -> forza dibattito (+ verifica solo se richiesta e disponibile)
     if override == "always":
         if force_verification:
             if verification_available:
                 return RoutingDecision(
                     strategy="debate_judge_verify",
+                    requested_strategy="debate_judge_verify",
                     reason="Modalità 'Sempre' con verifica aggiuntiva attiva: avvio dibattito multi-agente, verifica isolata e Judge.",
                     signals=signals,
                     user_override=override,
                     verification_requested=True,
                 )
             return RoutingDecision(
-                strategy="debate_judge_verify",
-                reason="Modalità 'Sempre' con verifica richiesta, ma ambiente di verifica isolato non disponibile (verrà segnalato fallback trasparente).",
+                strategy="debate_judge",
+                requested_strategy="debate_judge_verify",
+                reason=(
+                    "Modalità 'Sempre' con verifica richiesta, ma ambiente di verifica isolato non disponibile: "
+                    "esecuzione degradata in modo trasparente a dibattito + Judge (verification_unavailable)."
+                ),
                 signals=signals,
                 user_override=override,
                 verification_requested=True,
                 verification_fallback=True,
+                fallback_reason="verification_unavailable",
             )
         return RoutingDecision(
             strategy="debate_judge",
+            requested_strategy="debate_judge",
             reason="Modalità 'Sempre' selezionata dall'utente: avvio dibattito tra revisori e valutazione dell'Agente Judge.",
             signals=signals,
             user_override=override,
@@ -125,6 +128,7 @@ def decide_route(
     if patch_analysis is not None and patch_analysis.status == "malformed":
         return RoutingDecision(
             strategy="debate_judge",
+            requested_strategy="debate_judge",
             reason="Patch Analyzer ha rilevato un diff anomalo o malformato: percorso conservativo con dibattito e Judge.",
             signals=signals,
             user_override=override,
@@ -144,23 +148,27 @@ def decide_route(
         if verification_available:
             return RoutingDecision(
                 strategy="debate_judge_verify",
+                requested_strategy="debate_judge_verify",
                 reason=f"Alto rischio rilevato ({joined}): attivati dibattito multi-agente, verifica tecnica isolata e Judge.",
                 signals=signals,
                 user_override=override,
                 verification_requested=True,
             )
-        # Attiviamo comunque il ramo debate_judge_verify affinché il verification_tool emetta
-        # esplicitamente `verification_result(status="unavailable")` e il fallback sia trasparente in chat!
+        # Degrada esplicitamente `strategy` a `debate_judge` ma lascia `verification_requested=True`
+        # così l'orchestratore emette la card trasparente `verification_result(status="unavailable")`
+        # senza registrare falsamente la run come `debate_judge_verify` eseguita.
         return RoutingDecision(
-            strategy="debate_judge_verify",
+            strategy="debate_judge",
+            requested_strategy="debate_judge_verify",
             reason=(
                 f"Alto rischio rilevato ({joined}): richiesta verifica aggiuntiva, "
-                "ma sandbox di verifica non abilitata (fallback trasparente: verification_unavailable)."
+                "ma sandbox di verifica non abilitata — fallback trasparente a dibattito + Judge (verification_unavailable)."
             ),
             signals=signals,
             user_override=override,
             verification_requested=True,
             verification_fallback=True,
+            fallback_reason="verification_unavailable",
         )
 
     medium_reasons = []
@@ -192,6 +200,7 @@ def decide_route(
         )
         return RoutingDecision(
             strategy="debate_judge",
+            requested_strategy="debate_judge",
             reason=f"Dibattito attivato ({'; '.join(medium_reasons)}){suffix}",
             signals=signals,
             user_override=override,
@@ -205,6 +214,7 @@ def decide_route(
     )
     return RoutingDecision(
         strategy="direct",
+        requested_strategy="direct",
         reason=f"Basso rischio rilevato (difficoltà {difficulty}, nessuna criticità strutturale): risposta diretta senza dibattito.{no_patch_note}",
         signals=signals,
         user_override=override,

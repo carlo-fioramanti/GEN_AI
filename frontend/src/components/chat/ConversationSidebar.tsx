@@ -1,5 +1,5 @@
 import React from "react";
-import { FolderGit2, MessageSquarePlus, Trash2 } from "lucide-react";
+import { FolderGit2, MessageSquarePlus, Trash2, X } from "lucide-react";
 import type { ConversationOut } from "../../types/api";
 import { formatStrategyLabel } from "../../utils/format";
 
@@ -9,6 +9,7 @@ interface ConversationSidebarProps {
   onSelect: (id: string) => void;
   onNewChat: () => void;
   onDelete: (id: string) => void;
+  onClose?: () => void;
 }
 
 export const ConversationSidebar: React.FC<ConversationSidebarProps> = ({
@@ -17,24 +18,37 @@ export const ConversationSidebar: React.FC<ConversationSidebarProps> = ({
   onSelect,
   onNewChat,
   onDelete,
+  onClose,
 }) => {
   return (
-    <div className="flex flex-1 min-h-0 flex-col border-t border-[#E6E0F8] pt-3.5">
-      <div className="mb-2 flex items-center justify-between px-1.5">
-        <span className="text-[11px] font-bold uppercase tracking-wider text-[#7C779E]">
-          Conversazioni
+    <div className="flex h-full min-h-0 flex-col bg-[#FAF9FF] p-3.5">
+      <div className="mb-3 flex items-center justify-between gap-2 border-b border-[#ECE8F8] pb-3">
+        <span className="text-[12px] font-bold uppercase tracking-wider text-[#5B5580]">
+          Storico chat ({conversations.length})
         </span>
-        <button
-          type="button"
-          onClick={onNewChat}
-          className="inline-flex items-center gap-1 rounded-lg bg-[#6D4BE8] px-2.5 py-1 text-[11.5px] font-semibold text-white hover:bg-[#5938D4] transition"
-        >
-          <MessageSquarePlus className="h-3.5 w-3.5" />
-          Nuova
-        </button>
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={onNewChat}
+            className="inline-flex items-center gap-1 rounded-lg bg-[#6D4BE8] px-2.5 py-1 text-[11.5px] font-semibold text-white hover:bg-[#5938D4] transition"
+          >
+            <MessageSquarePlus className="h-3.5 w-3.5" />
+            Nuova
+          </button>
+          {onClose && (
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-lg p-1 text-[#7D789F] hover:bg-[#EAE4FF] hover:text-[#171630] transition"
+              aria-label="Chiudi storico conversazioni"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          )}
+        </div>
       </div>
 
-      <div className="flex-1 overflow-y-auto space-y-1 pr-0.5">
+      <div className="flex-1 overflow-y-auto space-y-1.5 pr-0.5">
         {conversations.length === 0 && (
           <p className="px-2 py-3 text-[12px] text-[#837EA3]">
             Nessuna chat salvata. Avvia una nuova conversazione.
@@ -48,8 +62,8 @@ export const ConversationSidebar: React.FC<ConversationSidebarProps> = ({
               key={conv.id}
               className={`group flex items-center justify-between gap-1 rounded-xl px-2.5 py-2 transition cursor-pointer ${
                 isActive
-                  ? "bg-white text-[#1A1835] shadow-card border border-[#E3DCFA]"
-                  : "text-[#49456B] hover:bg-white/60"
+                  ? "bg-white text-[#1A1835] shadow-card border border-[#DDD5FB]"
+                  : "text-[#49456B] hover:bg-white/80 border border-transparent"
               }`}
               onClick={() => onSelect(conv.id)}
             >

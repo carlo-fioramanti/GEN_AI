@@ -34,7 +34,6 @@ def _estimate_mock_tokens(text: str) -> int:
 async def _stream_text(text: str, delay: float, on_delta: DeltaCallback) -> None:
     if on_delta is None:
         return
-    # Spezza in blocchi leggibili per uno streaming fluido nella UI
     words = re.findall(r"\S+\s*", text)
     chunk_size = 5
     for idx in range(0, len(words), chunk_size):
@@ -45,7 +44,7 @@ async def _stream_text(text: str, delay: float, on_delta: DeltaCallback) -> None
 
 
 class MockProvider(LLMProvider):
-    """Provider offline riproducibile che copre tutti i rami della pipeline."""
+    """Provider offline riproducibile che copre tutti i rami della pipeline e i task del Dataset Demo."""
 
     name = "mock"
     is_demo = True
@@ -68,6 +67,12 @@ class MockProvider(LLMProvider):
 
     def _classify_scenario(self, prompt: str, repo_context: Optional[RepoContext]) -> str:
         p = prompt.lower()
+        if any(k in p for k in ("binary_search", "ricerca binaria", "binary search")):
+            return "binary_search"
+        if any(k in p for k in ("is_palindrome", "palindrom")):
+            return "palindrome"
+        if any(k in p for k in ("format_greeting", "saluto normalizzato")):
+            return "greeting_func"
         if any(k in p for k in ("token", "scadut", "sicurezz", "security", "crypto", "permess")):
             return "auth_token_high"
         if any(k in p for k in ("login", "autentic", "auth")):
@@ -76,8 +81,6 @@ class MockProvider(LLMProvider):
             return "bfs_algorithm"
         if any(k in p for k in ("comment", "docstring", "typo", "rinomina", "saluto", "greeting")):
             return "simple_low"
-        if any(k in p for k in ("quicksort", "ordinamento", "sort", "binary search", "ricerca binaria")):
-            return "algo_medium"
         if any(k in p for k in ("concorrenz", "race condition", "deadlock", "sql injection", "migraz")):
             return "high_generic"
         if repo_context is not None:
@@ -94,11 +97,11 @@ class MockProvider(LLMProvider):
             await asyncio.sleep(min(self._delay * 2, 0.2))
 
         scenario = self._classify_scenario(prompt, repo_context)
-        if scenario == "simple_low":
+        if scenario in {"simple_low", "greeting_func", "palindrome"}:
             diff, score, reason = (
                 "low",
                 0.22,
-                "Richiesta circoscritta a documentazione o modifica locale a basso impatto.",
+                "Richiesta circoscritta a una funzione locale semplice a basso impatto.",
             )
         elif scenario in {"auth_token_high", "high_generic"}:
             diff, score, reason = (
@@ -106,11 +109,11 @@ class MockProvider(LLMProvider):
                 0.86,
                 "Intervento su area critica di sicurezza/validazione con casi limite sensibili.",
             )
-        elif scenario == "bfs_algorithm":
+        elif scenario in {"bfs_algorithm", "binary_search"}:
             diff, score, reason = (
                 "medium",
                 0.62,
-                "Richiede algoritmo su grafi con gestione corretta di nodi visitati, cicli e casi limite.",
+                "Richiede algoritmo strutturato con gestione corretta di indici, cicli e casi limite.",
             )
         elif scenario == "auth_login_medium":
             diff, score, reason = (
@@ -178,6 +181,67 @@ class MockProvider(LLMProvider):
                 "    return None\n"
                 "```\n\n"
                 "Complessità temporale `O(V + E)` e spaziale `O(V)`."
+            )
+        elif scenario == "binary_search" and repo_context is None:
+            message = (
+                "Implemento `binary_search` iterativa su lista ordinata in `O(log n)`:\n\n"
+                "```python\n"
+                "from typing import List\n\n"
+                "def binary_search(nums: List[int], target: int) -> int:\n"
+                '    """Restituisce l\'indice di target in nums ordinata, oppure -1 se assente."""\n'
+                "    left, right = 0, len(nums) - 1\n"
+                "    while left <= right:\n"
+                "        mid = (left + right) // 2\n"
+                "        if nums[mid] == target:\n"
+                "            return mid\n"
+                "        if nums[mid] < target:\n"
+                "            left = mid + 1\n"
+                "        else:\n"
+                "            right = mid - 1\n"
+                "    return -1\n"
+                "```"
+            )
+        elif scenario == "palindrome" and repo_context is None:
+            message = (
+                "Implemento `is_palindrome` ignorando maiuscole, spazi e punteggiatura:\n\n"
+                "```python\n"
+                "def is_palindrome(text: str) -> bool:\n"
+                '    """Verifica se una stringa è palindroma considerando solo caratteri alfanumerici."""\n'
+                "    cleaned = ''.join(ch.lower() for ch in text if ch.isalnum())\n"
+                "    return cleaned == cleaned[::-1]\n"
+                "```"
+            )
+        elif scenario == "greeting_func" and repo_context is None:
+            message = (
+                "Ecco l'implementazione di `format_greeting` con normalizzazione degli spazi:\n\n"
+                "```python\n"
+                "def format_greeting(name: str) -> str:\n"
+                '    """Restituisce un saluto normalizzato rimuovendo spazi superflui."""\n'
+                "    clean = name.strip()\n"
+                '    return f"Ciao, {clean}!" if clean else "Ciao!"\n'
+                "```"
+            )
+        elif scenario == "auth_token_high" and repo_context is None:
+            message = (
+                "Implemento `validate_token` controllando presenza, revoca e scadenza UTC:\n\n"
+                "```python\n"
+                "from datetime import datetime, timezone\n"
+                "from typing import Dict, Optional\n\n"
+                "def validate_token(\n"
+                "    tokens: Dict[str, dict], token: str, now: Optional[datetime] = None\n"
+                ") -> Optional[str]:\n"
+                '    """Restituisce user_id se il token è valido, non revocato e non scaduto."""\n'
+                "    if not token:\n"
+                "        return None\n"
+                "    record = tokens.get(token)\n"
+                "    if not record or record.get('revoked'):\n"
+                "        return None\n"
+                "    current = now or datetime.now(timezone.utc)\n"
+                "    expires_at = record.get('expires_at')\n"
+                "    if expires_at is None or expires_at <= current:\n"
+                "        return None\n"
+                "    return record.get('user_id')\n"
+                "```"
             )
         elif scenario in {"auth_token_high", "auth_login_medium"} and repo_context and "auth.py" in repo_context.files:
             original_auth = repo_context.files["auth.py"]
@@ -306,7 +370,6 @@ class MockProvider(LLMProvider):
         has_patch = bool(patch_diff and patch_diff.strip())
 
         if reviewer_role == "reviewer_a":
-            # Agente Research
             if round_index == 1:
                 if scenario == "bfs_algorithm":
                     text = (
@@ -324,16 +387,15 @@ class MockProvider(LLMProvider):
                             "Dall'analisi del diff noto tuttavia che `login()` crea ancora un token con `expires_at = now` "
                             "senza TTL positivo: occorre verificare il flusso end-to-end del login."
                             if has_patch
-                            else "Suggerisco di verificare anche il TTL impostato durante la creazione del token nel login."
+                            else "Suggerisco di verificare che `expires_at` e `now` condividano lo stesso fuso UTC."
                         )
                     )
-                    verdict = "changes_requested"
-                    points = ["Controllo scadenza/revoca coerente", "Verificare TTL positivo in login()"]
+                    verdict = "changes_requested" if has_patch else "approve"
+                    points = ["Controllo scadenza/revoca coerente", "Verificare fuso UTC / TTL"]
                 else:
                     text = (
                         "L'impostazione proposta da Agente Code è chiara, leggibile e ben strutturata. "
-                        "Consiglio di rendere espliciti i casi limite (input vuoti, nodi/chiavi assenti) "
-                        "e documentare eventuali eccezioni sollevate."
+                        "Consiglio di verificare i casi limite (input vuoti o assenti) tramite test unitari."
                     )
                     verdict = "approve"
                     points = ["Struttura chiara", "Esplicitare i casi limite"]
@@ -345,53 +407,46 @@ class MockProvider(LLMProvider):
                         "la soluzione BFS per il caso standard."
                     )
                     verdict = "approve"
-                    points = ["Convergenza su BFS", "Possibile ottimizzazione memoria con parent map"]
-                elif scenario in {"auth_token_high", "auth_login_medium"}:
+                    points = ["Convergenza su BFS"]
+                elif scenario in {"auth_token_high", "auth_login_medium"} and has_patch:
                     text = (
                         "Convergo con le osservazioni di Agente Critic: prima di applicare la patch è prudente "
                         "correggere il TTL in `login()` e garantire copertura di test per token scaduti e revocati."
                     )
                     verdict = "changes_requested"
-                    points = ["TTL in login() da correggere", "Copertura test casi edge necessaria"]
+                    points = ["TTL in login() da correggere"]
                 else:
                     text = (
-                        "Confermo la convergenza: la proposta risolve il task; integrare un test sui casi limite "
-                        "garantisce robustezza prima dell'adozione."
+                        "Confermo la convergenza: la proposta risolve il task e rispetta i requisiti richiesti."
                     )
                     verdict = "approve"
                     points = ["Convergenza raggiunta"]
         else:
-            # reviewer_b -> Agente Critic
             if round_index == 1:
                 if scenario == "bfs_algorithm":
                     text = (
                         "La proposta è corretta ed efficiente per grafi di dimensioni medie. "
                         "Due note tecniche: (1) se `start == goal` ma il nodo non è nel grafo, il controllo iniziale "
-                        "`start not in graph` evita falsi positivi; (2) su grafi molto grandi, ricostruire il percorso "
-                        "tramite mappa `parent` evita la copia delle liste ad ogni passo."
+                        "`start not in graph` evita falsi positivi; (2) su grafi molto grandi, una mappa `parent` "
+                        "evita la copia delle liste ad ogni passo."
                     )
                     verdict = "approve"
-                    points = ["Corretta gestione start assente", "Nota di ottimizzazione memoria parent map"]
-                elif scenario in {"auth_token_high", "auth_login_medium"}:
+                    points = ["Corretta gestione start assente"]
+                elif scenario in {"auth_token_high", "auth_login_medium"} and has_patch:
                     text = (
                         "Criticità rilevata: anche con la correzione su `validate_token`, il metodo `login()` emette "
                         "un token già scaduto (`expires_at=datetime.now(timezone.utc)` senza `timedelta`). "
-                        "Inoltre, nel confronto password in `verify_password` sarebbe preferibile `hmac.compare_digest` "
-                        "per ridurre rischi di timing attack."
+                        "Inoltre, nel confronto password in `verify_password` sarebbe preferibile `hmac.compare_digest`."
                     )
                     verdict = "changes_requested"
-                    points = [
-                        "login() imposta expires_at senza TTL positivo",
-                        "Preferire hmac.compare_digest per confronti sensibili",
-                    ]
+                    points = ["login() imposta expires_at senza TTL positivo"]
                 else:
                     text = (
-                        "Ho verificato i potenziali rischi della proposta: il flusso principale è coerente, "
-                        "ma manca la copertura esplicita di errori su input malformati e almeno un test automatico "
-                        "che fissi il comportamento atteso."
+                        "Ho verificato i casi limite della proposta: la gestione di input vuoti, estremi e "
+                        "condizioni di arresto risulta coerente con la specifica."
                     )
-                    verdict = "approve" if not has_patch else "changes_requested"
-                    points = ["Validare input malformati", "Aggiungere test unitario"]
+                    verdict = "approve"
+                    points = ["Casi limite coperti"]
             else:
                 if scenario == "bfs_algorithm":
                     text = (
@@ -400,7 +455,7 @@ class MockProvider(LLMProvider):
                     )
                     verdict = "approve"
                     points = ["Soluzione pronta"]
-                elif scenario in {"auth_token_high", "auth_login_medium"}:
+                elif scenario in {"auth_token_high", "auth_login_medium"} and has_patch:
                     text = (
                         "Confermo la posizione: la patch su `validate_token` va nella direzione giusta ma "
                         "richiede l'aggiunta del TTL in `login()` e la verifica automatica dei test prima del merge."
@@ -409,10 +464,10 @@ class MockProvider(LLMProvider):
                     points = ["Richiede fix TTL in login()"]
                 else:
                     text = (
-                        "Confermo: con l'aggiunta delle cautele sui casi limite segnalate, la proposta è solida."
+                        "Confermo: la soluzione è coerente e pronta per essere validata dai test."
                     )
                     verdict = "approve"
-                    points = ["Proposta solida con cautele documentate"]
+                    points = ["Proposta solida"]
 
         await _stream_text(text, self._delay, on_delta)
         usage = UsageStats(
@@ -441,6 +496,7 @@ class MockProvider(LLMProvider):
         self._check_simulated_error(prompt)
         scenario = self._classify_scenario(prompt, None)
         ver_status = (verification_report or {}).get("status")
+        has_patch = bool(patch_diff and patch_diff.strip())
 
         if ver_status == "failed":
             verdict = "changes_requested"
@@ -452,7 +508,7 @@ class MockProvider(LLMProvider):
             summary = "Soluzione approvata: la BFS garantisce il cammino più breve in un grafo non pesato e gestisce correttamente cicli e nodi assenti."
             issues = []
             action = "Puoi usare la funzione proposta; per grafi molto grandi valuta la variante con dizionario `parent`."
-        elif scenario in {"auth_token_high", "auth_login_medium"}:
+        elif scenario in {"auth_token_high", "auth_login_medium"} and has_patch:
             verdict = "changes_requested"
             summary = (
                 "La correzione su `validate_token` migliora la sicurezza, ma entrambi i revisori evidenziano "
@@ -472,8 +528,8 @@ class MockProvider(LLMProvider):
         else:
             verdict = "approved"
             summary = "Soluzione approvata dopo revisione multi-agente: la proposta risponde in modo coerente alla richiesta."
-            issues = ["Aggiungere test automatici per coprire eventuali input limite."] if patch_diff else []
-            action = "Rivedi il codice/diff proposto prima di applicarlo al tuo progetto."
+            issues = []
+            action = "Rivedi il codice proposto ed esegui la suite di test."
 
         public_message = f"Concordo con l'analisi emersa dal dibattito: {summary}"
         await _stream_text(public_message, self._delay, on_delta)
@@ -521,20 +577,13 @@ class MockProvider(LLMProvider):
         )
 
         if judge_result.verdict == "approved":
-            scenario = self._classify_scenario(prompt, None)
-            if scenario == "bfs_algorithm":
-                text = (
-                    "Applica la **BFS** per esplorare il grafo per livelli e trovare il cammino più breve tra i due nodi:\n\n"
-                    f"{coding_proposal}"
-                    f"{ver_note}{patch_note}"
-                )
-            else:
-                text = (
-                    f"La revisione multi-agente ha **approvato** la proposta.\n\n"
-                    f"{judge_result.summary}\n\n"
-                    f"**Prossimo passo consigliato:** {judge_result.suggested_action}"
-                    f"{ver_note}{patch_note}"
-                )
+            # Includiamo sempre la proposta di codice approvata nella risposta finale (utile sia in chat sia per Pass@1)
+            text = (
+                f"La revisione multi-agente ha **approvato** la proposta.\n\n"
+                f"{coding_proposal}\n\n"
+                f"**Sintesi Judge:** {judge_result.summary}"
+                f"{ver_note}{patch_note}"
+            )
         else:
             issues_md = "\n".join(f"- {item}" for item in judge_result.issues)
             text = (
@@ -553,3 +602,120 @@ class MockProvider(LLMProvider):
             measurement_source="mock",
         )
         return text, usage
+
+    async def refine_coding_proposal(
+        self,
+        prompt: str,
+        previous_proposal: str,
+        previous_diff: Optional[str],
+        judge_result: JudgeResult,
+        repo_context: Optional[RepoContext],
+        on_delta: DeltaCallback = None,
+    ) -> CodingResult:
+        """Genera una revisione v2 recependo le criticità segnalate da Agente Judge."""
+        self._check_simulated_error(prompt)
+        scenario = self._classify_scenario(prompt, repo_context)
+        proposed_files: Dict[str, str] = {}
+
+        if scenario in {"auth_token_high", "auth_login_medium"} and repo_context and "auth.py" in repo_context.files:
+            original_auth = repo_context.files["auth.py"]
+            updated_auth = original_auth
+            if "import hmac" not in updated_auth:
+                updated_auth = updated_auth.replace(
+                    "from dataclasses import dataclass\n",
+                    "import hmac\nfrom dataclasses import dataclass\n",
+                )
+            updated_auth = updated_auth.replace(
+                "from datetime import datetime, timezone",
+                "from datetime import datetime, timedelta, timezone",
+            )
+            updated_auth = updated_auth.replace(
+                "return expected == password_hash",
+                "return hmac.compare_digest(expected, password_hash)",
+            )
+            updated_auth = updated_auth.replace(
+                '        """Valida un token e restituisce user_id se valido.\n\n'
+                '        BUG NOTO (scenario demo): non controlla `record.expires_at` né `record.revoked`.\n'
+                '        """\n'
+                '        if not token:\n'
+                '            return None\n'
+                '        record = self._tokens.get(token)\n'
+                '        if record is None:\n'
+                '            return None\n'
+                '        return record.user_id',
+                '        """Valida un token controllando revoca e scadenza UTC."""\n'
+                '        if not token:\n'
+                '            return None\n'
+                '        record = self._tokens.get(token)\n'
+                '        if record is None or record.revoked:\n'
+                '            return None\n'
+                '        current_time = now or datetime.now(timezone.utc)\n'
+                '        if record.expires_at <= current_time:\n'
+                '            return None\n'
+                '        return record.user_id',
+            )
+            updated_auth = updated_auth.replace(
+                "expires_at=datetime.now(timezone.utc),",
+                "expires_at=datetime.now(timezone.utc) + timedelta(hours=1),",
+            )
+            proposed_files["auth.py"] = updated_auth
+
+            if "test_auth.py" in repo_context.files:
+                original_test = repo_context.files["test_auth.py"]
+                proposed_files["test_auth.py"] = (
+                    original_test.rstrip()
+                    + "\n\n\ndef test_validate_expired_revoked_and_login_ttl() -> None:\n"
+                    + "    svc = AuthService()\n"
+                    + "    past = datetime.now(timezone.utc) - timedelta(minutes=5)\n"
+                    + '    svc.register_token(TokenRecord(user_id="alice", token="expired_tok", expires_at=past))\n'
+                    + '    assert svc.validate_token("expired_tok") is None\n'
+                    + "    future = datetime.now(timezone.utc) + timedelta(hours=1)\n"
+                    + '    svc.register_token(TokenRecord(user_id="bob", token="revoked_tok", expires_at=future, revoked=True))\n'
+                    + '    assert svc.validate_token("revoked_tok") is None\n'
+                    + '    tok = svc.login("alice", "hash_alice_secret")\n'
+                    + "    assert tok is not None and svc.validate_token(tok) == 'alice'\n"
+                )
+
+            message = (
+                "Ho preparato la **revisione v2** recependo tutte le indicazioni di **Agente Judge**:\n\n"
+                "- Aggiunto TTL positivo (`+1 ora`) in `AuthService.login()`.\n"
+                "- Sostituito il confronto password con `hmac.compare_digest` in `verify_password()`.\n"
+                "- Confermati i controlli su `record.revoked` e `record.expires_at <= current_time` in `validate_token()`.\n"
+                "- Estesa la suite `test_auth.py` per verificare login TTL, token scaduti e token revocati.\n\n"
+                "Il nuovo diff **v2** è disponibile nel pannello diff (workspace isolato)."
+            )
+        elif repo_context and repo_context.files:
+            first_file = next(iter(repo_context.files.keys()))
+            original = repo_context.files[first_file]
+            issues_note = "; ".join(judge_result.issues[:2]) if judge_result.issues else judge_result.summary[:120]
+            proposed_files[first_file] = (
+                original.rstrip()
+                + f"\n\n# Revisione v2 post-Judge: {issues_note.replace(chr(10), ' ')}\n"
+            )
+            message = (
+                f"Ho preparato la **revisione v2** su `{first_file}` recependo le osservazioni di **Agente Judge**:\n\n"
+                f"- {judge_result.suggested_action or judge_result.summary}\n\n"
+                "Apri il pannello diff per confrontare v1 e v2."
+            )
+        else:
+            issues_bullet = "\n".join(f"- {iss}" for iss in judge_result.issues) if judge_result.issues else f"- {judge_result.summary}"
+            message = (
+                "Ho aggiornato la soluzione (**revisione v2**) recependo il verdetto di **Agente Judge**:\n\n"
+                f"{issues_bullet}\n\n"
+                f"{previous_proposal}"
+            )
+
+        await _stream_text(message, self._delay, on_delta)
+        usage = UsageStats(
+            input_tokens=_estimate_mock_tokens(prompt + previous_proposal + judge_result.summary) + 140,
+            output_tokens=_estimate_mock_tokens(message) + sum(_estimate_mock_tokens(v) for v in proposed_files.values()),
+            cost_usd=None,
+            measurement_source="mock",
+        )
+        return CodingResult(
+            public_message=message,
+            proposed_files=proposed_files,
+            notes="Revisione v2 generata da MockProvider post-Judge.",
+            usage=usage,
+            is_demo=True,
+        )

@@ -129,7 +129,10 @@ def test_scenario_3_repo_high_risk_real_diff_and_verification_unavailable(client
     run = _wait_for_run(client, run_id)
 
     assert run["status"] == "completed"
-    assert run["selected_strategy"] == "debate_judge_verify"
+    # Con ENABLE_SANDBOX_VERIFICATION=false: richiesta debate_judge_verify ma eseguita debate_judge (fallback onesto)
+    assert run["requested_strategy"] == "debate_judge_verify"
+    assert run["selected_strategy"] == "debate_judge"
+    assert run["fallback_reason"] == "verification_unavailable"
 
     # Diff reale prodotto in workspace isolato
     patch_json = client.get(f"/api/runs/{run_id}/patch").json()

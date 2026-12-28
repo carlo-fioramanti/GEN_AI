@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import {
   ArrowLeft,
@@ -19,8 +19,10 @@ import { AgentParticipantsCard } from "../components/chat/AgentParticipantsCard"
 import { FinalAnswerCard } from "../components/chat/FinalAnswerCard";
 import { JudgeVerdictCard } from "../components/chat/JudgeVerdictCard";
 import { PatchDiffPanel } from "../components/chat/PatchDiffPanel";
+import { RoleAvatar } from "../components/chat/RoleAvatar";
 import { VerificationResultCard } from "../components/chat/VerificationResultCard";
 import { ErrorNotice } from "../components/common/ErrorNotice";
+import { SafeMarkdown } from "../components/common/SafeMarkdown";
 import { StatusBadge } from "../components/common/StatusBadge";
 import { DebateRoundAccordion } from "../components/debate/DebateRoundAccordion";
 import { AppShell } from "../components/layout/AppShell";
@@ -31,6 +33,7 @@ import {
   formatLatency,
   formatRunStatus,
   formatStrategyLabel,
+  formatTime,
   formatTokens,
 } from "../utils/format";
 
@@ -46,12 +49,17 @@ export const DebateDetailPage: React.FC<DebateDetailPageProps> = ({ health }) =>
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [patchOpen, setPatchOpen] = useState(false);
+  const [refining, setRefining] = useState(false);
+  const lastSeqRef = useRef<number>(0);
 
   const loadDebate = useCallback(async () => {
     if (!runId) return;
     setError(null);
     try {
       const data = await api.getRunDebate(runId);
+      if (typeof data.last_event_seq === "number" && data.last_event_seq > lastSeqRef.current) {
+        lastSeqRef.current = data.last_event_seq;
+      }
       setDetail(data);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Impossibile caricare il dibattito.");
@@ -61,18 +69,27 @@ export const DebateDetailPage: React.FC<DebateDetailPageProps> = ({ health }) =>
   }, [runId]);
 
   useEffect(() => {
+    lastSeqRef.current = 0;
     setLoading(true);
     void loadDebate();
   }, [loadDebate]);
 
-  // Aggiornamenti live via SSE finché la run è attiva
-  useEffect(() => {
-    if (!detail) return;
-    if (["completed", "failed", "cancelled"].includes(detail.run.status)) return;
+  const activeRunId = detail?.run.id ?? null;
+  const activeConversationId = detail?.run.conversation_id ?? null;
+  const isRunTerminal = Boolean(
+    detail && ["completed", "failed", "cancelled"].includes(detail.run.status)
+  );
 
-    const unsub = subscribeConversationSSE(detail.run.conversation_id, 0, {
+  // Aggiornamenti live via SSE solo per run di chat ancora attive, partendo dall'ultimo seq già caricato
+  useEffect(() => {
+    if (!activeRunId || !activeConversationId || isRunTerminal) return;
+
+    const unsub = subscribeConversationSSE(activeConversationId, lastSeqRef.current, {
       onEvent: (evt) => {
-        if (evt.run_id !== detail.run.id) return;
+        if (evt.seq > lastSeqRef.current) {
+          lastSeqRef.current = evt.seq;
+        }
+        if (evt.run_id !== activeRunId) return;
         if (
           [
             "debate_round_started",
@@ -91,7 +108,29 @@ export const DebateDetailPage: React.FC<DebateDetailPageProps> = ({ health }) =>
       },
     });
     return () => unsub();
-  }, [detail?.run.id, detail?.run.conversation_id, detail?.run.status, loadDebate]);
+  }, [activeRunId, activeConversationId, isRunTerminal, loadDebate]);
+
+  const handleRequestRefinement = async () => {
+    if (!detail) return;
+    setError(null);
+    setRefining(true);
+    try {
+      await api.refineRun(detail.run.id);
+      // Poll leggero fino al completamento della revisione v2 (funziona sia per Chat sia per Esperimenti)
+      for (let i = 0; i < 60; i++) {
+        await new Promise((r) => setTimeout(r, 300));
+        const fresh = await api.getRunDebate(detail.run.id);
+        setDetail(fresh);
+        if (["completed", "failed", "cancelled"].includes(fresh.run.status)) {
+          break;
+        }
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Impossibile avviare la revisione v2.");
+    } finally {
+      setRefining(false);
+    }
+  };
 
   const runStatus = formatRunStatus(detail?.run.status);
   const stratMeta = formatStrategyLabel(detail?.route_strategy);
@@ -110,11 +149,13 @@ export const DebateDetailPage: React.FC<DebateDetailPageProps> = ({ health }) =>
 
   const totalRounds = Math.max(detail?.run.total_rounds || 0, detail?.rounds.length || 0);
   const isDirect = detail?.route_strategy === "direct";
+  const isFromExperiment = Boolean(detail?.run.experiment_id || !detail?.run.conversation_id);
 
   return (
     <AppShell
       health={health}
       title="Dibattito tra agenti"
+      subtitle={detail?.context_label}
       titleIcon={<MessageCircle className="h-6 w-6" />}
       headerBadges={
         detail && (
@@ -146,11 +187,17 @@ export const DebateDetailPage: React.FC<DebateDetailPageProps> = ({ health }) =>
             </Link>
             <button
               type="button"
-              onClick={() => navigate(`/chat/${detail.run.conversation_id}`)}
+              onClick={() =>
+                navigate(
+                  detail.run.conversation_id
+                    ? `/chat/${detail.run.conversation_id}`
+                    : "/experiments"
+                )
+              }
               className="inline-flex items-center gap-1.5 rounded-xl bg-[#EFEAFF] px-3 py-1.5 text-[12.5px] font-semibold text-[#5837D4] hover:bg-[#E4DCFF] transition"
             >
               <ArrowLeft className="h-4 w-4" />
-              Torna alla chat
+              {isFromExperiment ? "Torna a Esperimenti" : "Torna alla chat"}
             </button>
           </div>
         )
@@ -171,7 +218,6 @@ export const DebateDetailPage: React.FC<DebateDetailPageProps> = ({ health }) =>
 
         {detail && (
           <div className="grid gap-6 xl:grid-cols-[1fr_308px] items-start">
-            {/* Colonna centrale — fedele a mockup 02_dibattito_agenti.webp */}
             <div className="min-w-0 space-y-5">
               {/* Card Task */}
               <section className="flex flex-wrap items-start justify-between gap-3 rounded-2xl border border-[#E7E2FA] bg-white p-4 sm:p-5 shadow-card">
@@ -188,6 +234,14 @@ export const DebateDetailPage: React.FC<DebateDetailPageProps> = ({ health }) =>
                       {detail.issue_difficulty && (
                         <StatusBadge tone={diffMeta.tone}>
                           Difficoltà: {diffMeta.label}
+                        </StatusBadge>
+                      )}
+                      {detail.run.predicted_correctness !== null && (
+                        <StatusBadge tone={detail.run.predicted_correctness ? "green" : "red"}>
+                          {detail.run.predicted_correctness ? "PASS" : "FAIL"} ·{" "}
+                          {detail.run.evaluation_method === "unit_tests"
+                            ? "Test unitari (Pass@1)"
+                            : "Euristico"}
                         </StatusBadge>
                       )}
                     </div>
@@ -214,7 +268,6 @@ export const DebateDetailPage: React.FC<DebateDetailPageProps> = ({ health }) =>
                 )}
               </section>
 
-              {/* Se la run è stata diretta (nessun dibattito), dichiaralo onestamente */}
               {isDirect && (
                 <div className="rounded-2xl border border-[#E6E1F8] bg-[#FAF9FF] p-4 text-[13.5px] text-[#4C476D]">
                   <strong>Modalità diretta:</strong> questa run è stata gestita direttamente da{" "}
@@ -222,45 +275,140 @@ export const DebateDetailPage: React.FC<DebateDetailPageProps> = ({ health }) =>
                 </div>
               )}
 
-              {/* Round espandibili persistiti */}
-              {detail.rounds.map((round) => (
-                <DebateRoundAccordion
-                  key={round.round_index}
-                  round={round}
-                  totalRounds={totalRounds}
-                  defaultOpen
-                />
-              ))}
+              {/* BLOCCO 1 — Proposta iniziale (Agente Code) */}
+              {detail.initial_proposal && (
+                <section
+                  data-testid="initial-proposal-block"
+                  aria-label="Proposta iniziale di Agente Code"
+                  className="overflow-hidden rounded-2xl border border-[#E2DCFB] bg-white shadow-card"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#EFEBFB] bg-[#F7F4FF] px-4 py-2.5">
+                    <div className="flex items-center gap-2">
+                      <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-[#6D4BE8] text-[11px] font-bold text-white">
+                        1
+                      </span>
+                      <h3 className="text-[14px] font-bold text-[#1A1836]">
+                        Proposta iniziale · {detail.initial_proposal.display_name}
+                      </h3>
+                    </div>
+                    <span className="text-[12px] text-[#7D789F]">
+                      {formatTime(detail.initial_proposal.timestamp)}
+                    </span>
+                  </div>
+                  <div className="flex items-start gap-3.5 p-4">
+                    <RoleAvatar actor="coding_agent" size="md" />
+                    <div className="min-w-0 flex-1">
+                      <SafeMarkdown content={detail.initial_proposal.text} />
+                    </div>
+                  </div>
+                </section>
+              )}
 
-              {/* Verifica tecnica isolata (se eseguita o fallback unavailable) */}
+              {/* BLOCCO 2 — Round 1..N (solo Agente Research ↔ Agente Critic) */}
+              {detail.rounds.length > 0 && (
+                <div data-testid="reviewer-rounds-block" className="space-y-4">
+                  <div className="flex items-center gap-2 px-1">
+                    <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-[#6D4BE8] text-[11px] font-bold text-white">
+                      2
+                    </span>
+                    <h3 className="text-[13.5px] font-bold uppercase tracking-wider text-[#5B5580]">
+                      Dibattito tra revisori (Agente Research ↔ Agente Critic)
+                    </h3>
+                  </div>
+                  {detail.rounds.map((round) => (
+                    <DebateRoundAccordion
+                      key={round.round_index}
+                      round={round}
+                      totalRounds={totalRounds}
+                      defaultOpen
+                    />
+                  ))}
+                </div>
+              )}
+
+              {/* BLOCCO 3 — Verifica tecnica */}
               {detail.verification && (
-                <VerificationResultCard
-                  status={detail.verification.status}
-                  command={detail.verification.command}
-                  reason={detail.verification.reason}
-                  output={detail.verification.output}
-                />
+                <div data-testid="verification-block" className="space-y-2">
+                  <div className="flex items-center gap-2 px-1">
+                    <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-[#6D4BE8] text-[11px] font-bold text-white">
+                      3
+                    </span>
+                    <h3 className="text-[13.5px] font-bold uppercase tracking-wider text-[#5B5580]">
+                      Verifica tecnica isolata
+                    </h3>
+                  </div>
+                  <VerificationResultCard
+                    status={detail.verification.status}
+                    command={detail.verification.command}
+                    reason={detail.verification.reason}
+                    output={detail.verification.output}
+                  />
+                </div>
               )}
 
-              {/* Card Decisione del giudice (separata dalla risposta finale) */}
-              {detail.judge_decision && (
-                <JudgeVerdictCard
-                  verdict={detail.judge_decision.verdict}
-                  summary={detail.judge_decision.summary}
-                  issues={detail.judge_decision.issues}
-                  suggestedAction={detail.judge_decision.suggested_action}
-                />
-              )}
-
-              {/* Card Risposta finale */}
-              {detail.final_response && (
-                <FinalAnswerCard
-                  text={detail.final_response}
-                  strategy={detail.route_strategy}
-                  debateExecuted={!isDirect}
-                  hasPatch={Boolean(detail.patch?.diff)}
-                  onOpenPatch={() => setPatchOpen(true)}
-                />
+              {/* BLOCCO 4 — Verdetto (Agente Judge) + Risposta finale */}
+              {(detail.judge_decision || detail.final_response) && (
+                <div data-testid="verdict-final-block" className="space-y-4">
+                  <div className="flex items-center gap-2 px-1">
+                    <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-[#6D4BE8] text-[11px] font-bold text-white">
+                      {detail.verification ? "4" : isDirect ? "2" : "3"}
+                    </span>
+                    <h3 className="text-[13.5px] font-bold uppercase tracking-wider text-[#5B5580]">
+                      {detail.judge_decision
+                        ? "Verdetto Agente Judge & Risposta finale"
+                        : "Risposta finale"}
+                    </h3>
+                  </div>
+                  {detail.judge_decision && (
+                    <JudgeVerdictCard
+                      verdict={detail.judge_decision.verdict}
+                      summary={detail.judge_decision.summary}
+                      issues={detail.judge_decision.issues}
+                      suggestedAction={detail.judge_decision.suggested_action}
+                      onRequestRefinement={
+                        detail.run.status === "completed"
+                          ? () => void handleRequestRefinement()
+                          : undefined
+                      }
+                      refining={refining}
+                      hasRefinement={Boolean(detail.refinement_proposal || (detail.patches && detail.patches.length > 1))}
+                    />
+                  )}
+                  {detail.refinement_proposal && (
+                    <section
+                      data-testid="refinement-proposal-block"
+                      aria-label="Revisione v2 di Agente Code"
+                      className="overflow-hidden rounded-2xl border border-[#C9E7D5] bg-white shadow-card"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E6F5EC] bg-[#F2FBF6] px-4 py-2.5">
+                        <div className="flex items-center gap-2">
+                          <StatusBadge tone="green">Revisione v2</StatusBadge>
+                          <h4 className="text-[14px] font-bold text-[#1A1836]">
+                            Correzione post-Judge · {detail.refinement_proposal.display_name}
+                          </h4>
+                        </div>
+                        <span className="text-[12px] text-[#7D789F]">
+                          {formatTime(detail.refinement_proposal.timestamp)}
+                        </span>
+                      </div>
+                      <div className="flex items-start gap-3.5 p-4">
+                        <RoleAvatar actor="coding_agent" size="md" />
+                        <div className="min-w-0 flex-1">
+                          <SafeMarkdown content={detail.refinement_proposal.text} />
+                        </div>
+                      </div>
+                    </section>
+                  )}
+                  {detail.final_response && (
+                    <FinalAnswerCard
+                      text={detail.final_response}
+                      strategy={detail.route_strategy}
+                      debateExecuted={!isDirect}
+                      hasPatch={Boolean(detail.patch?.diff)}
+                      onOpenPatch={() => setPatchOpen(true)}
+                    />
+                  )}
+                </div>
               )}
 
               {detail.run.status === "failed" && detail.run.error && (
@@ -268,7 +416,6 @@ export const DebateDetailPage: React.FC<DebateDetailPageProps> = ({ health }) =>
               )}
             </div>
 
-            {/* Colonna destra: Stato del dibattito + Agenti partecipanti (fedele a Mockup 2, SENZA confidenza fittizia!) */}
             <aside className="space-y-4">
               <section
                 aria-label="Stato del dibattito"
@@ -317,12 +464,21 @@ export const DebateDetailPage: React.FC<DebateDetailPageProps> = ({ health }) =>
                   <div className="flex items-center justify-between gap-2">
                     <dt className="flex items-center gap-2 text-[#5B577B]">
                       <ShieldCheck className="h-4 w-4 text-[#7D77A3]" />
-                      <span>Strategia</span>
+                      <span>Eseguito</span>
                     </dt>
                     <dd>
                       <StatusBadge tone={stratMeta.tone}>{stratMeta.shortLabel}</StatusBadge>
                     </dd>
                   </div>
+
+                  {detail.fallback_reason && (
+                    <div className="flex items-center justify-between gap-2">
+                      <dt className="text-[#9A5B13] text-[12.5px]">Fallback</dt>
+                      <dd>
+                        <StatusBadge tone="amber">Verifica non disp.</StatusBadge>
+                      </dd>
+                    </div>
+                  )}
 
                   <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#F3F0FC]">
                     <dt className="text-[#5B577B]">Stato</dt>
@@ -354,6 +510,7 @@ export const DebateDetailPage: React.FC<DebateDetailPageProps> = ({ health }) =>
 
       <PatchDiffPanel
         patch={detail?.patch || null}
+        patches={detail?.patches || []}
         loading={false}
         open={patchOpen}
         onClose={() => setPatchOpen(false)}

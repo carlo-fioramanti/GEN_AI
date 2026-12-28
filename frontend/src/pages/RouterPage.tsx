@@ -208,10 +208,11 @@ export const RouterPage: React.FC<RouterPageProps> = ({ health }) => {
                 <thead>
                   <tr className="border-b border-[#EFEBFB] text-[12px] font-semibold text-[#7A759C]">
                     <th className="py-2.5 pr-3">Quando</th>
+                    <th className="py-2.5 pr-3">Origine</th>
                     <th className="py-2.5 pr-3">Richiesta</th>
                     <th className="py-2.5 pr-3">Difficoltà</th>
-                    <th className="py-2.5 pr-3">Modalità</th>
-                    <th className="py-2.5 pr-3">Strategia scelta</th>
+                    <th className="py-2.5 pr-3">Politica</th>
+                    <th className="py-2.5 pr-3">Eseguita</th>
                     <th className="py-2.5 pr-3">Motivazione</th>
                     <th className="py-2.5">Link</th>
                   </tr>
@@ -220,24 +221,35 @@ export const RouterPage: React.FC<RouterPageProps> = ({ health }) => {
                   {data.recent_decisions.map((dec) => {
                     const diff = formatDifficultyLabel(dec.issue_difficulty);
                     const strat = formatStrategyLabel(dec.strategy);
+                    const cfgStrat = formatStrategyLabel(dec.configured_strategy);
                     return (
                       <tr key={dec.run_id} className="hover:bg-[#FAF9FF]">
                         <td className="py-3 pr-3 whitespace-nowrap text-[#6E698F]">
                           {formatDateTime(dec.timestamp)}
                         </td>
-                        <td className="py-3 pr-3 font-medium text-[#1C1938] max-w-[220px] truncate">
+                        <td className="py-3 pr-3">
+                          <StatusBadge tone={dec.experiment_id ? "purple" : "neutral"}>
+                            {dec.experiment_id ? "Esperimento" : "Chat"}
+                          </StatusBadge>
+                        </td>
+                        <td className="py-3 pr-3 font-medium text-[#1C1938] max-w-[200px] truncate">
                           {dec.task_prompt}
                         </td>
                         <td className="py-3 pr-3">
                           <StatusBadge tone={diff.tone}>{diff.label}</StatusBadge>
                         </td>
-                        <td className="py-3 pr-3 font-mono text-[12px] text-[#58537B]">
-                          {dec.debate_mode}
+                        <td className="py-3 pr-3">
+                          <StatusBadge tone={cfgStrat.tone}>{cfgStrat.shortLabel}</StatusBadge>
                         </td>
                         <td className="py-3 pr-3">
-                          <StatusBadge tone={strat.tone}>{strat.shortLabel}</StatusBadge>
+                          <div className="flex flex-wrap items-center gap-1">
+                            <StatusBadge tone={strat.tone}>{strat.shortLabel}</StatusBadge>
+                            {dec.fallback_reason && (
+                              <StatusBadge tone="amber">Fallback</StatusBadge>
+                            )}
+                          </div>
                         </td>
-                        <td className="py-3 pr-3 text-[#4F4A70] max-w-[320px]">{dec.reason}</td>
+                        <td className="py-3 pr-3 text-[#4F4A70] max-w-[300px]">{dec.reason}</td>
                         <td className="py-3">
                           <Link
                             to={`/debates/${dec.run_id}`}

@@ -75,8 +75,10 @@ describe("Core AgentDebate UI Components", () => {
     expect(screen.getByText("Propongo di usare BFS.")).toBeInTheDocument();
   });
 
-  it("keeps JudgeVerdictCard and FinalAnswerCard distinct and labels direct mode honestly", () => {
+  it("keeps JudgeVerdictCard and FinalAnswerCard distinct and labels direct mode honestly", async () => {
+    const user = userEvent.setup();
     const onPatch = vi.fn();
+    const onRefine = vi.fn();
     render(
       <>
         <JudgeVerdictCard
@@ -84,6 +86,7 @@ describe("Core AgentDebate UI Components", () => {
           summary="Manca la gestione token scaduto."
           issues={["Aggiungere TTL in login()"]}
           suggestedAction="Aggiornare login() e test"
+          onRequestRefinement={onRefine}
         />
         <FinalAnswerCard
           text="Risposta diretta di Agente Code."
@@ -97,6 +100,12 @@ describe("Core AgentDebate UI Components", () => {
 
     expect(screen.getByTestId("judge-verdict-card")).toHaveTextContent("Modifiche richieste");
     expect(screen.getByTestId("final-answer-card")).toHaveTextContent("Nessun dibattito eseguito");
+
+    const refineBtn = screen.getByRole("button", {
+      name: /Chiedi ad Agente Code di correggere la proposta secondo il Judge/i,
+    });
+    await user.click(refineBtn);
+    expect(onRefine).toHaveBeenCalledTimes(1);
   });
 
   it("displays VerificationResultCard unavailable honestly without faking passed tests", () => {

@@ -1,9 +1,10 @@
-"""Strumento di verifica tecnica isolata per il ramo `debate_judge_verify`.
+"""Strumento di verifica tecnica isolata e valutatore Pass@1 su test unitari Python.
 
 Sicurezza:
 - Non esegue MAI comandi arbitrari suggeriti da un LLM.
 - Esegue esclusivamente `python -m pytest -q` (comando fisso autorizzato) dentro
-  una copia temporanea isolata del repository con la patch applicata alla copia.
+  una directory temporanea isolata.
+- Passa ai sottoprocessi un ambiente (`env`) sanitizzato privo di API key, token e segreti.
 - Non modifica mai la working tree originale del progetto.
 - Distingue esplicitamente: `passed`, `failed`, `unavailable`, `infrastructure_error`, `cancelled`.
 """
@@ -11,6 +12,8 @@ Sicurezza:
 from __future__ import annotations
 
 import asyncio
+import os
+import re
 import shutil
 import subprocess
 import sys
@@ -21,6 +24,23 @@ from typing import Any, Dict, List, Optional
 
 from app.config import Settings, get_settings
 from app.services.repo_service import IGNORED_DIRS
+
+
+SENSITIVE_ENV_FRAGMENTS = (
+    "API_KEY",
+    "SECRET",
+    "TOKEN",
+    "PASSWORD",
+    "PASSWD",
+    "CREDENTIAL",
+    "PRIVATE_KEY",
+    "AWS_",
+    "OPENAI_",
+    "ANTHROPIC_",
+    "GEMINI_",
+    "GITHUB_",
+    "DATABASE_URL",
+)
 
 
 @dataclass
@@ -35,6 +55,18 @@ class VerificationReport:
         return asdict(self)
 
 
+def build_sanitized_env() -> Dict[str, str]:
+    """Costruisce un ambiente minimo per subprocess rimuovendo segreti e chiavi API."""
+    clean: Dict[str, str] = {}
+    for key, val in os.environ.items():
+        upper = key.upper()
+        if any(frag in upper for frag in SENSITIVE_ENV_FRAGMENTS):
+            continue
+        clean[key] = val
+    clean["PYTHONDONTWRITEBYTECODE"] = "1"
+    return clean
+
+
 def _sanitize_output(raw: str, max_chars: int = 2000) -> str:
     clean = raw.strip()
     if len(clean) > max_chars:
@@ -42,12 +74,167 @@ def _sanitize_output(raw: str, max_chars: int = 2000) -> str:
     return clean
 
 
+def extract_python_code(text: str) -> str:
+    """Estrae blocchi ```python ... ``` dalla risposta testuale (o restituisce codice grezzo se presente)."""
+    if not text:
+        return ""
+    blocks = re.findall(r"```(?:python|py)\s*\n(.*?)```", text, flags=re.DOTALL | re.IGNORECASE)
+    if blocks:
+        return "\n\n".join(b.strip() for b in blocks if b.strip())
+    generic = re.findall(r"```\s*\n(.*?)```", text, flags=re.DOTALL)
+    if generic:
+        return "\n\n".join(b.strip() for b in generic if b.strip())
+    if "def " in text or "class " in text:
+        return text.strip()
+    return ""
+
+
+def _build_pytest_command(
+    workspace: Path,
+    cfg: Optional[Settings] = None,
+    extra_args: Optional[List[str]] = None,
+) -> tuple[List[str], str]:
+    """Costruisce il comando pytest fisso autorizzato (locale in temp dir oppure container Docker senza rete)."""
+    args = extra_args or ["-q"]
+    if cfg is not None and cfg.sandbox_execution_mode.strip().lower() == "docker":
+        image = (cfg.sandbox_docker_image or "python:3.12-slim").strip()
+        cmd = [
+            "docker",
+            "run",
+            "--rm",
+            "--network",
+            "none",
+            "--memory",
+            "256m",
+            "--cpus",
+            "1",
+            "--pids-limit",
+            "64",
+            "-v",
+            f"{workspace.resolve()}:/workspace:rw",
+            "-w",
+            "/workspace",
+            image,
+            "python",
+            "-m",
+            "pytest",
+            *args,
+        ]
+        return cmd, f"docker run --network none {image} python -m pytest {' '.join(args)}"
+    return [sys.executable, "-m", "pytest", *args], f"python -m pytest {' '.join(args)}"
+
+
+async def run_dataset_unit_tests(
+    generated_text: str,
+    test_code: str,
+    entry_point: Optional[str] = None,
+    timeout_seconds: int = 10,
+    settings: Optional[Settings] = None,
+) -> VerificationReport:
+    """Esegue i test unitari Python di un task di dataset contro il codice generato in temp dir isolata."""
+    code = extract_python_code(generated_text)
+    if not code.strip():
+        return VerificationReport(
+            status="failed",
+            command="python -m pytest -q --tb=short",
+            checks=[{"name": "code_extraction", "status": "failed"}],
+            reason="Nessun blocco di codice Python eseguibile trovato nella risposta.",
+            output="",
+        )
+
+    command_display = "python -m pytest -q --tb=short"
+
+    def _run_sync() -> VerificationReport:
+        with tempfile.TemporaryDirectory(prefix="agentdebate_eval_") as tmp_dir:
+            work = Path(tmp_dir)
+            (work / "solution.py").write_text(code + "\n", encoding="utf-8")
+
+            test_header = (
+                "import pathlib, sys\n"
+                "sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))\n"
+                "from solution import *\n\n"
+            )
+            body = test_code.strip()
+            # Se test_code contiene assert diretti senza funzioni test_*, li avvolge in test_task()
+            if "def test_" not in body:
+                indented = "\n".join("    " + line if line.strip() else "" for line in body.splitlines())
+                entry_check = (
+                    f"    assert '{entry_point}' in globals(), \"Funzione attesa '{entry_point}' non definita\"\n"
+                    if entry_point
+                    else ""
+                )
+                wrapped = f"{test_header}def test_task() -> None:\n{entry_check}{indented}\n"
+            else:
+                wrapped = f"{test_header}{body}\n"
+
+            (work / "test_solution.py").write_text(wrapped, encoding="utf-8")
+            cmd, cmd_display = _build_pytest_command(work, settings, ["-q", "--tb=short"])
+
+            try:
+                proc = subprocess.run(
+                    cmd,
+                    cwd=str(work),
+                    env=build_sanitized_env(),
+                    capture_output=True,
+                    text=True,
+                    timeout=timeout_seconds,
+                    check=False,
+                )
+            except subprocess.TimeoutExpired:
+                return VerificationReport(
+                    status="infrastructure_error",
+                    command=cmd_display,
+                    checks=[{"name": "unit_tests", "status": "timeout"}],
+                    reason=f"Timeout superato ({timeout_seconds}s) durante l'esecuzione dei test unitari.",
+                    output="",
+                )
+            except OSError as exc:
+                return VerificationReport(
+                    status="infrastructure_error",
+                    command=cmd_display,
+                    checks=[],
+                    reason=f"Errore infrastrutturale runner test: {exc}",
+                    output="",
+                )
+
+            combined = _sanitize_output((proc.stdout or "") + ("\n" + proc.stderr if proc.stderr else ""))
+            if proc.returncode == 0:
+                return VerificationReport(
+                    status="passed",
+                    command=cmd_display,
+                    checks=[{"name": "unit_tests", "status": "passed", "exit_code": 0}],
+                    reason="Tutti i test unitari Python del dataset sono stati superati (Pass@1).",
+                    output=combined,
+                )
+            return VerificationReport(
+                status="failed",
+                command=cmd_display,
+                checks=[{"name": "unit_tests", "status": "failed", "exit_code": proc.returncode}],
+                reason=f"Test unitari del dataset falliti (exit code {proc.returncode}).",
+                output=combined,
+            )
+
+    try:
+        return await asyncio.to_thread(_run_sync)
+    except asyncio.CancelledError:
+        return VerificationReport(
+            status="cancelled",
+            command=command_display,
+            checks=[],
+            reason="Valutazione test unitari annullata.",
+            output="",
+        )
+
+
 async def run_isolated_verification(
     repo_path: Optional[Path],
     proposed_files: Dict[str, str],
     settings: Optional[Settings] = None,
+    dataset_test_code: Optional[str] = None,
+    dataset_entry_point: Optional[str] = None,
+    generated_text: str = "",
 ) -> VerificationReport:
-    """Esegue pytest in copia temporanea isolata se abilitato e disponibile; altrimenti ritorna `unavailable`."""
+    """Esegue pytest in copia temporanea isolata su repo o su test_code del dataset se abilitato."""
     cfg = settings or get_settings()
 
     if not cfg.enable_sandbox_verification:
@@ -62,12 +249,22 @@ async def run_isolated_verification(
             output="",
         )
 
+    # Supporto verifica in-pipeline anche per task di dataset dotati di test unitari eseguibili!
+    if (repo_path is None or not repo_path.exists()) and dataset_test_code:
+        return await run_dataset_unit_tests(
+            generated_text=generated_text,
+            test_code=dataset_test_code,
+            entry_point=dataset_entry_point,
+            timeout_seconds=min(cfg.verification_timeout_seconds, 15),
+            settings=cfg,
+        )
+
     if repo_path is None or not repo_path.exists():
         return VerificationReport(
             status="unavailable",
             command=None,
             checks=[],
-            reason="Nessun repository selezionato: impossibile eseguire suite di test automatica.",
+            reason="Nessun repository né suite di test eseguibile associati alla richiesta.",
             output="",
         )
 
@@ -91,7 +288,6 @@ async def run_isolated_verification(
                 workspace,
                 ignore=shutil.ignore_patterns(*IGNORED_DIRS, ".env", ".env.*"),
             )
-            # Applica i file proposti SOLO alla copia isolata
             for rel, content in proposed_files.items():
                 clean_rel = rel.strip().replace("\\", "/").lstrip("/")
                 if ".." in Path(clean_rel).parts:
@@ -104,10 +300,12 @@ async def run_isolated_verification(
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_text(content, encoding="utf-8")
 
+            cmd, cmd_display = _build_pytest_command(workspace, cfg, ["-q"])
             try:
                 proc = subprocess.run(
-                    [sys.executable, "-m", "pytest", "-q"],
+                    cmd,
                     cwd=str(workspace),
+                    env=build_sanitized_env(),
                     capture_output=True,
                     text=True,
                     timeout=cfg.verification_timeout_seconds,
@@ -116,7 +314,7 @@ async def run_isolated_verification(
             except subprocess.TimeoutExpired:
                 return VerificationReport(
                     status="infrastructure_error",
-                    command=command_display,
+                    command=cmd_display,
                     checks=[{"name": "pytest", "status": "timeout"}],
                     reason=f"Timeout superato ({cfg.verification_timeout_seconds}s) durante l'esecuzione dei test isolati.",
                     output="",
@@ -124,7 +322,7 @@ async def run_isolated_verification(
             except OSError as exc:
                 return VerificationReport(
                     status="infrastructure_error",
-                    command=command_display,
+                    command=cmd_display,
                     checks=[],
                     reason=f"Errore infrastrutturale nell'avvio del runner di test: {exc}",
                     output="",
@@ -134,7 +332,7 @@ async def run_isolated_verification(
             if proc.returncode == 0:
                 return VerificationReport(
                     status="passed",
-                    command=command_display,
+                    command=cmd_display,
                     checks=[{"name": "pytest", "status": "passed", "exit_code": 0}],
                     reason="Tutti i test isolati sono passati nel workspace temporaneo.",
                     output=combined,
@@ -142,14 +340,14 @@ async def run_isolated_verification(
             if proc.returncode == 5:
                 return VerificationReport(
                     status="unavailable",
-                    command=command_display,
+                    command=cmd_display,
                     checks=[],
                     reason="Nessun test raccolto da pytest nel repository selezionato.",
                     output=combined,
                 )
             return VerificationReport(
                 status="failed",
-                command=command_display,
+                command=cmd_display,
                 checks=[{"name": "pytest", "status": "failed", "exit_code": proc.returncode}],
                 reason=f"Suite pytest fallita nel workspace isolato (exit code {proc.returncode}).",
                 output=combined,

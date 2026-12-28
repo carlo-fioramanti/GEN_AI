@@ -42,6 +42,7 @@ const TERMINAL_RUN_STATUSES = new Set(["completed", "failed", "cancelled"]);
 export function useConversationStream(conversationId: string | null) {
   const [conversation, setConversation] = useState<ConversationOut | null>(null);
   const [events, setEvents] = useState<RunEventOut[]>([]);
+  const [streamingDrafts, setStreamingDrafts] = useState<Record<string, StreamingDraft>>({});
   const [runs, setRuns] = useState<RunSummaryOut[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -56,11 +57,66 @@ export function useConversationStream(conversationId: string | null) {
   const appendEventDedup = useCallback((evt: RunEventOut) => {
     if (seenIdsRef.current.has(evt.id)) return;
     seenIdsRef.current.add(evt.id);
+
+    // I delta SSE vivono solo in memoria (seq == 0): aggiorna i draft live senza inquinare `events`
+    if (evt.type === "agent_message_delta") {
+      const msgId = evt.message_id || String(evt.payload.message_id || "");
+      if (!msgId) return;
+      const delta = String(evt.payload.delta || "");
+      setStreamingDrafts((prev) => {
+        const existing = prev[msgId];
+        if (!existing) {
+          return {
+            ...prev,
+            [msgId]: {
+              messageId: msgId,
+              runId: evt.run_id,
+              actor: evt.actor,
+              displayName: String(evt.payload.display_name || evt.actor),
+              roundIndex:
+                typeof evt.payload.round_index === "number" ? evt.payload.round_index : undefined,
+              text: delta,
+              timestamp: evt.timestamp,
+            },
+          };
+        }
+        return {
+          ...prev,
+          [msgId]: { ...existing, text: existing.text + delta },
+        };
+      });
+      return;
+    }
+
+    // Rimuove eventuali draft completati o chiusi
+    if ((evt.type === "agent_message_completed" || evt.type === "final_response") && evt.message_id) {
+      const completedId = evt.message_id;
+      setStreamingDrafts((prev) => {
+        if (!(completedId in prev)) return prev;
+        const next = { ...prev };
+        delete next[completedId];
+        return next;
+      });
+    } else if (evt.type === "run_failed" || evt.type === "run_cancelled" || evt.type === "run_finished") {
+      setStreamingDrafts((prev) => {
+        let changed = false;
+        const next: Record<string, StreamingDraft> = {};
+        for (const [k, v] of Object.entries(prev)) {
+          if (v.runId === evt.run_id) {
+            changed = true;
+          } else {
+            next[k] = v;
+          }
+        }
+        return changed ? next : prev;
+      });
+    }
+
     if (evt.seq > lastSeqRef.current) {
       lastSeqRef.current = evt.seq;
     }
     setEvents((prev) => {
-      if (prev.some((e) => e.id === evt.id || e.seq === evt.seq)) {
+      if (prev.some((e) => e.id === evt.id || (evt.seq > 0 && e.seq === evt.seq))) {
         return prev;
       }
       const next = [...prev, evt];
@@ -76,10 +132,13 @@ export function useConversationStream(conversationId: string | null) {
       const snap = await api.getTimeline(convId, 0);
       setConversation(snap.conversation);
       setRuns(snap.runs);
-      const sorted = [...snap.events].sort((a, b) => a.seq - b.seq);
+      const sorted = [...snap.events]
+        .filter((e) => e.type !== "agent_message_delta")
+        .sort((a, b) => a.seq - b.seq);
       seenIdsRef.current = new Set(sorted.map((e) => e.id));
       lastSeqRef.current = snap.last_seq;
       setEvents(sorted);
+      setStreamingDrafts({});
       return snap.last_seq;
     } catch (err) {
       setError(err instanceof Error ? err.message : "Errore nel caricamento della conversazione.");
@@ -93,6 +152,7 @@ export function useConversationStream(conversationId: string | null) {
     if (!conversationId) {
       setConversation(null);
       setEvents([]);
+      setStreamingDrafts({});
       setRuns([]);
       setConnectionState("idle");
       lastSeqRef.current = 0;
@@ -137,50 +197,6 @@ export function useConversationStream(conversationId: string | null) {
       unsubscribe?.();
     };
   }, [conversationId, refreshTimeline, appendEventDedup]);
-
-  // Assembla i buffer di streaming attivi senza duplicare i messaggi completati
-  const streamingDrafts = useMemo<Record<string, StreamingDraft>>(() => {
-    const completedIds = new Set<string>();
-    for (const evt of events) {
-      if (
-        (evt.type === "agent_message_completed" || evt.type === "final_response") &&
-        evt.message_id
-      ) {
-        completedIds.add(evt.message_id);
-      }
-      if (evt.type === "run_failed" || evt.type === "run_cancelled") {
-        // chiude eventuali draft pendenti di quella run
-        for (const e2 of events) {
-          if (e2.run_id === evt.run_id && e2.message_id) {
-            completedIds.add(e2.message_id);
-          }
-        }
-      }
-    }
-
-    const drafts: Record<string, StreamingDraft> = {};
-    for (const evt of events) {
-      if (evt.type !== "agent_message_delta" || !evt.message_id) continue;
-      if (completedIds.has(evt.message_id)) continue;
-      const delta = String(evt.payload.delta || "");
-      const existing = drafts[evt.message_id];
-      if (!existing) {
-        drafts[evt.message_id] = {
-          messageId: evt.message_id,
-          runId: evt.run_id,
-          actor: evt.actor,
-          displayName: String(evt.payload.display_name || evt.actor),
-          roundIndex:
-            typeof evt.payload.round_index === "number" ? evt.payload.round_index : undefined,
-          text: delta,
-          timestamp: evt.timestamp,
-        };
-      } else {
-        existing.text += delta;
-      }
-    }
-    return drafts;
-  }, [events]);
 
   // Deriva lo stato sessione e agenti esclusivamente dagli eventi reali dell'ultima run
   const session = useMemo<SessionDerivedMetrics>(() => {

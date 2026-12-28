@@ -1,6 +1,7 @@
 export type DebateMode = "auto" | "always" | "never";
 export type StrategyType = "direct" | "debate_judge" | "debate_judge_verify";
 export type ExperimentStrategy = "direct" | "always" | "adaptive" | "verify";
+export type MetricsSourceFilter = "all" | "experiments" | "chat";
 
 export interface HealthResponse {
   status: string;
@@ -20,6 +21,16 @@ export interface ProjectOut {
   files_count: number;
   has_tests: boolean;
   allowed: boolean;
+}
+
+export interface ProjectFilesOut {
+  project_id: string;
+  files: string[];
+}
+
+export interface ResetDatabaseResponse {
+  status: string;
+  deleted: Record<string, number>;
 }
 
 export interface ConversationOut {
@@ -43,7 +54,7 @@ export interface SendMessageResponse {
 
 export interface RunEventOut {
   id: string;
-  conversation_id: string;
+  conversation_id: string | null;
   run_id: string;
   seq: number;
   type: string;
@@ -54,17 +65,29 @@ export interface RunEventOut {
   is_demo: boolean;
 }
 
+export interface RouterDistributionOut {
+  direct: number;
+  debate_judge: number;
+  debate_judge_verify: number;
+  verification_fallbacks: number;
+}
+
 export interface RunSummaryOut {
   id: string;
-  conversation_id: string;
-  user_message_id: string;
+  conversation_id: string | null;
+  user_message_id: string | null;
   project_id: string | null;
   experiment_id: string | null;
   dataset_id: string | null;
   task_prompt: string;
   debate_mode: DebateMode;
   force_verification: boolean;
+  max_refinement_cycles: number;
+  refinement_count: number;
+  configured_strategy: string;
+  requested_strategy: StrategyType | null;
   selected_strategy: StrategyType | null;
+  fallback_reason: string | null;
   status: string;
   provider: string;
   model: string;
@@ -77,6 +100,8 @@ export interface RunSummaryOut {
   total_rounds: number;
   ground_truth: string | null;
   predicted_correctness: boolean | null;
+  evaluation_method: string;
+  evaluation_details: Record<string, unknown> | null;
   error: string | null;
   started_at: string;
   ended_at: string | null;
@@ -99,6 +124,7 @@ export interface PatchFileSummary {
 export interface PatchArtifactOut {
   id: string;
   run_id: string;
+  revision: number;
   status: string;
   source: string;
   diff: string;
@@ -106,6 +132,12 @@ export interface PatchArtifactOut {
   lines_added: number;
   lines_removed: number;
   created_at: string;
+}
+
+export interface RefineRunResponse {
+  run_id: string;
+  status: string;
+  revision: number;
 }
 
 export interface DebateRoundMessageOut {
@@ -144,19 +176,27 @@ export interface VerificationOut {
 
 export interface DebateDetailResponse {
   run: RunSummaryOut;
-  conversation_title: string;
+  context_label: string;
+  conversation_title: string | null;
+  experiment_name: string | null;
   project_name: string | null;
   issue_difficulty: string | null;
   difficulty_reason: string | null;
   route_strategy: string | null;
+  requested_strategy: string | null;
+  fallback_reason: string | null;
   route_reason: string | null;
   route_signals: Record<string, unknown>;
   participants: Array<{ id: string; display_name: string; status: string }>;
+  initial_proposal: DebateRoundMessageOut | null;
+  refinement_proposal: DebateRoundMessageOut | null;
   rounds: DebateRoundOut[];
   verification: VerificationOut | null;
   judge_decision: JudgeVerdictOut | null;
   final_response: string | null;
   patch: PatchArtifactOut | null;
+  patches: PatchArtifactOut[];
+  last_event_seq: number;
 }
 
 export interface ReplayResponse {
@@ -172,6 +212,7 @@ export interface DatasetOut {
   description: string;
   source_format: string;
   has_ground_truth: boolean;
+  has_executable_tests: boolean;
   item_count: number;
   is_demo: boolean;
   created_at: string;
@@ -183,6 +224,9 @@ export interface DatasetItemOut {
   prompt: string;
   expected_answer: string | null;
   expected_keywords: string[];
+  test_code: string | null;
+  entry_point: string | null;
+  starter_code: string | null;
   difficulty_hint: string | null;
 }
 
@@ -193,11 +237,13 @@ export interface DatasetDetailOut {
 
 export interface ExperimentOut {
   id: string;
+  comparison_group_id: string | null;
   name: string;
   dataset_id: string;
   dataset_name: string | null;
   strategy: ExperimentStrategy;
   max_items: number;
+  max_refinement_cycles: number;
   status: string;
   completed_items: number;
   total_items: number;
@@ -205,9 +251,12 @@ export interface ExperimentOut {
   model: string;
   accuracy: number | null;
   evaluated_items: number;
+  evaluation_method: string;
   avg_latency_ms: number | null;
+  avg_tokens: number | null;
   total_cost_usd: number | null;
   cost_source: string;
+  router_distribution: RouterDistributionOut;
   error: string | null;
   created_at: string;
   ended_at: string | null;
@@ -218,13 +267,30 @@ export interface ExperimentDetailOut {
   runs: RunSummaryOut[];
 }
 
+export interface ExperimentComparisonOut {
+  comparison_group_id: string;
+  name: string;
+  dataset_id: string;
+  dataset_name: string | null;
+  created_at: string;
+  experiments: ExperimentOut[];
+}
+
 export interface MetricsSummaryResponse {
+  source_filter: MetricsSourceFilter;
   total_runs: number;
+  experiment_runs: number;
+  chat_runs: number;
   completed_runs: number;
   failed_runs: number;
   cancelled_runs: number;
   accuracy: number | null;
   accuracy_sample_size: number;
+  accuracy_method: string;
+  unit_tests_accuracy: number | null;
+  unit_tests_sample_size: number;
+  heuristic_accuracy: number | null;
+  heuristic_sample_size: number;
   accuracy_definition: string;
   avg_cost_usd: number | null;
   total_cost_usd: number | null;
@@ -235,6 +301,7 @@ export interface MetricsSummaryResponse {
   avg_latency_ms: number | null;
   datasets_count: number;
   dataset_items_count: number;
+  router_distribution: RouterDistributionOut;
   recent_experiments: ExperimentOut[];
   recent_runs: RunSummaryOut[];
 }
@@ -247,17 +314,22 @@ export interface StrategyMetricsRow {
   completion_rate: number;
   accuracy: number | null;
   accuracy_sample_size: number;
+  evaluation_method: string;
   avg_cost_usd: number | null;
   total_cost_usd: number | null;
   cost_measurement_source: string;
   avg_tokens: number | null;
   avg_latency_ms: number | null;
+  router_distribution: RouterDistributionOut;
 }
 
 export interface MetricsByStrategyResponse {
+  source_filter: MetricsSourceFilter;
   has_ground_truth: boolean;
+  accuracy_method: string;
   metric_unit_note: string;
   strategies: StrategyMetricsRow[];
+  router_distribution: RouterDistributionOut;
 }
 
 export interface AgentInfoOut {
@@ -283,11 +355,15 @@ export interface RouterPolicyConfig {
 
 export interface RouterDecisionLogItem {
   run_id: string;
-  conversation_id: string;
+  conversation_id: string | null;
+  experiment_id: string | null;
   task_prompt: string;
   debate_mode: string;
+  configured_strategy: string;
   issue_difficulty: string | null;
+  requested_strategy: string | null;
   strategy: string | null;
+  fallback_reason: string | null;
   reason: string | null;
   signals: Record<string, unknown>;
   timestamp: string;
@@ -312,7 +388,12 @@ export interface AppSettingsOut {
   max_run_tokens: number;
   max_run_duration_seconds: number;
   max_run_cost_usd: number;
+  custom_pricing_configured: boolean;
+  llm_price_input_per_1m: number | null;
+  llm_price_output_per_1m: number | null;
   enable_sandbox_verification: boolean;
+  sandbox_execution_mode: string;
+  sandbox_docker_image: string;
   compact_technical_events: boolean;
   projects: ProjectOut[];
 }

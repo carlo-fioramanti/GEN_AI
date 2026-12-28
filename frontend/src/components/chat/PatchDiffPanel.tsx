@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { Check, Copy, Download, FileCode2, ShieldAlert, X } from "lucide-react";
 import { apiUrl } from "../../api/client";
 import type { PatchArtifactOut } from "../../types/api";
@@ -6,6 +6,7 @@ import { StatusBadge } from "../common/StatusBadge";
 
 interface PatchDiffPanelProps {
   patch: PatchArtifactOut | null;
+  patches?: PatchArtifactOut[];
   loading: boolean;
   open: boolean;
   onClose: () => void;
@@ -13,18 +14,35 @@ interface PatchDiffPanelProps {
 
 export const PatchDiffPanel: React.FC<PatchDiffPanelProps> = ({
   patch,
+  patches = [],
   loading,
   open,
   onClose,
 }) => {
   const [copied, setCopied] = useState(false);
+  const [selectedRev, setSelectedRev] = useState<number | null>(null);
+
+  const revisions = patches.length > 0 ? patches : patch && patch.diff ? [patch] : [];
+
+  useEffect(() => {
+    if (revisions.length > 0) {
+      setSelectedRev(revisions[revisions.length - 1].revision || 1);
+    } else {
+      setSelectedRev(null);
+    }
+  }, [patch?.id, patches.length, open]);
 
   if (!open) return null;
 
+  const activePatch =
+    (selectedRev !== null ? revisions.find((p) => (p.revision || 1) === selectedRev) : null) ||
+    revisions[revisions.length - 1] ||
+    patch;
+
   const handleCopy = async () => {
-    if (!patch?.diff) return;
+    if (!activePatch?.diff) return;
     try {
-      await navigator.clipboard.writeText(patch.diff);
+      await navigator.clipboard.writeText(activePatch.diff);
       setCopied(true);
       setTimeout(() => setCopied(false), 1600);
     } catch {
@@ -32,7 +50,8 @@ export const PatchDiffPanel: React.FC<PatchDiffPanelProps> = ({
     }
   };
 
-  const diffLines = (patch?.diff || "").split("\n");
+  const diffLines = (activePatch?.diff || "").split("\n");
+  const activeRevision = activePatch?.revision || 1;
 
   return (
     <div className="fixed inset-0 z-50 flex justify-end" role="dialog" aria-modal="true" aria-label="Visualizzatore patch diff">
@@ -44,20 +63,22 @@ export const PatchDiffPanel: React.FC<PatchDiffPanelProps> = ({
           <div className="min-w-0">
             <div className="flex items-center gap-2">
               <FileCode2 className="h-5 w-5 text-[#6D4BE8]" />
-              <h2 className="text-[17px] font-bold text-[#171630]">Patch proposta (Unified Diff)</h2>
+              <h2 className="text-[17px] font-bold text-[#171630]">
+                Patch proposta (Unified Diff · v{activeRevision})
+              </h2>
             </div>
-            {patch && patch.status === "proposed" && (
+            {activePatch && activePatch.status === "proposed" && (
               <div className="mt-1 flex flex-wrap items-center gap-2 text-[12px] text-[#666287]">
-                <span>{patch.files.length} file modificati</span>
-                <span className="font-mono font-semibold text-[#15803D]">+{patch.lines_added}</span>
-                <span className="font-mono font-semibold text-[#C62828]">-{patch.lines_removed}</span>
+                <span>{activePatch.files.length} file coinvolti</span>
+                <span className="font-mono font-semibold text-[#15803D]">+{activePatch.lines_added}</span>
+                <span className="font-mono font-semibold text-[#C62828]">-{activePatch.lines_removed}</span>
                 <StatusBadge tone="purple">Workspace isolato</StatusBadge>
               </div>
             )}
           </div>
 
           <div className="flex items-center gap-2">
-            {patch && patch.diff && (
+            {activePatch && activePatch.diff && (
               <>
                 <button
                   type="button"
@@ -68,8 +89,8 @@ export const PatchDiffPanel: React.FC<PatchDiffPanelProps> = ({
                   {copied ? "Copiato" : "Copia diff"}
                 </button>
                 <a
-                  href={apiUrl(`/api/runs/${patch.run_id}/patch?format=raw`)}
-                  download={`${patch.run_id}.diff`}
+                  href={apiUrl(`/api/runs/${activePatch.run_id}/patch?format=raw&revision=${activeRevision}`)}
+                  download={`${activePatch.run_id}_v${activeRevision}.diff`}
                   className="inline-flex items-center gap-1.5 rounded-xl bg-[#6D4BE8] px-3 py-1.5 text-[12px] font-semibold text-white hover:bg-[#5938D4] transition"
                 >
                   <Download className="h-3.5 w-3.5" />
@@ -88,6 +109,33 @@ export const PatchDiffPanel: React.FC<PatchDiffPanelProps> = ({
           </div>
         </div>
 
+        {/* Selettore revisione v1 / v2 se presenti più patch */}
+        {revisions.length > 1 && (
+          <div className="flex items-center justify-between gap-2 border-b border-[#EFEBFB] bg-[#FAF9FF] px-5 py-2.5">
+            <span className="text-[12px] font-semibold text-[#5B567E]">Revisioni patch:</span>
+            <div className="inline-flex rounded-xl border border-[#E4DFF8] bg-white p-0.5 text-[12px]">
+              {revisions.map((revItem) => {
+                const revNum = revItem.revision || 1;
+                const active = revNum === activeRevision;
+                return (
+                  <button
+                    key={revItem.id}
+                    type="button"
+                    onClick={() => setSelectedRev(revNum)}
+                    className={`rounded-lg px-3 py-1 font-semibold transition ${
+                      active
+                        ? "bg-[#6D4BE8] text-white"
+                        : "text-[#58537A] hover:bg-[#F4F0FF]"
+                    }`}
+                  >
+                    v{revNum} {revNum === 1 ? "(Iniziale)" : "(Post-Judge)"}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
         {/* Avviso di sicurezza */}
         <div className="flex items-center gap-2 border-b border-[#F2E6C8] bg-[#FFFBF0] px-5 py-2.5 text-[12px] text-[#8B5A12]">
           <ShieldAlert className="h-4 w-4 shrink-0 text-[#D97706]" />
@@ -105,28 +153,28 @@ export const PatchDiffPanel: React.FC<PatchDiffPanelProps> = ({
             </div>
           )}
 
-          {!loading && (!patch || !patch.diff) && (
+          {!loading && (!activePatch || !activePatch.diff) && (
             <div className="rounded-2xl border border-[#ECE8F8] bg-[#FAFAFE] p-6 text-center">
               <p className="text-[14px] font-semibold text-[#232042]">
                 Nessun diff disponibile per questa esecuzione
               </p>
               <p className="mt-1 text-[13px] text-[#6E6A8F]">
-                {patch?.status === "not_applicable"
+                {activePatch?.status === "not_applicable"
                   ? "La richiesta è stata eseguita senza un repository selezionato (Patch Analyzer non applicabile)."
                   : "Agente Code non ha prodotto modifiche su file del repository."}
               </p>
             </div>
           )}
 
-          {!loading && patch && patch.diff && (
+          {!loading && activePatch && activePatch.diff && (
             <>
               {/* Lista file toccati */}
               <div className="rounded-2xl border border-[#E9E4FA] bg-[#FAF9FF] p-3.5">
                 <div className="text-[11.5px] font-bold uppercase tracking-wider text-[#746F96]">
-                  File coinvolti ({patch.files.length})
+                  File coinvolti ({activePatch.files.length})
                 </div>
                 <div className="mt-2 space-y-1.5">
-                  {patch.files.map((f) => (
+                  {activePatch.files.map((f) => (
                     <div
                       key={f.path}
                       className="flex items-center justify-between rounded-xl bg-white px-3 py-2 text-[13px] border border-[#EFEBFB]"

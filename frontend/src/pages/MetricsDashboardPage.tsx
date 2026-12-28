@@ -6,6 +6,7 @@ import {
   Coins,
   Database,
   FlaskConical,
+  Share2,
   Target,
   Users,
 } from "lucide-react";
@@ -23,6 +24,7 @@ import type {
   DatasetOut,
   HealthResponse,
   MetricsByStrategyResponse,
+  MetricsSourceFilter,
   MetricsSummaryResponse,
 } from "../types/api";
 import {
@@ -36,7 +38,15 @@ interface MetricsDashboardPageProps {
   health: HealthResponse | null;
 }
 
+function evalMethodBadge(method: string): { label: string; tone: "green" | "amber" | "purple" | "neutral" } {
+  if (method === "unit_tests") return { label: "Pass@1 (Test unitari)", tone: "green" };
+  if (method === "keyword_heuristic") return { label: "Match euristico (keyword)", tone: "amber" };
+  if (method === "mixed") return { label: "Misto (Test + Keyword)", tone: "purple" };
+  return { label: "Nessuna valutazione", tone: "neutral" };
+}
+
 export const MetricsDashboardPage: React.FC<MetricsDashboardPageProps> = ({ health }) => {
+  const [source, setSource] = useState<MetricsSourceFilter>("experiments");
   const [datasets, setDatasets] = useState<DatasetOut[]>([]);
   const [datasetId, setDatasetId] = useState("all");
   const [strategy, setStrategy] = useState("all");
@@ -52,10 +62,11 @@ export const MetricsDashboardPage: React.FC<MetricsDashboardPageProps> = ({ heal
     setLoading(true);
     setError(null);
     try {
+      const effectiveDataset = source === "chat" ? "all" : datasetId;
       const [ds, sum, strat] = await Promise.all([
         api.listDatasets(),
-        api.getMetricsSummary({ dataset_id: datasetId, strategy, days }),
-        api.getMetricsByStrategy({ dataset_id: datasetId, strategy, days }),
+        api.getMetricsSummary({ source, dataset_id: effectiveDataset, strategy, days }),
+        api.getMetricsByStrategy({ source, dataset_id: effectiveDataset, strategy, days }),
       ]);
       setDatasets(ds);
       setSummary(sum);
@@ -65,7 +76,7 @@ export const MetricsDashboardPage: React.FC<MetricsDashboardPageProps> = ({ heal
     } finally {
       setLoading(false);
     }
-  }, [datasetId, strategy, days]);
+  }, [source, datasetId, strategy, days]);
 
   useEffect(() => {
     void fetchAll();
@@ -78,7 +89,10 @@ export const MetricsDashboardPage: React.FC<MetricsDashboardPageProps> = ({ heal
         label: s.label,
         value: s.accuracy ?? 0,
         displayValue: s.accuracy !== null ? `${s.accuracy.toFixed(1).replace(".", ",")}%` : "N/D",
-        sampleNote: `n=${s.accuracy_sample_size} task con ground truth`,
+        sampleNote:
+          s.accuracy_sample_size > 0
+            ? `n=${s.accuracy_sample_size} (${evalMethodBadge(s.evaluation_method).label})`
+            : "Nessun task valutato",
       }));
     }
     return byStrategy.strategies.map((s) => ({
@@ -122,20 +136,29 @@ export const MetricsDashboardPage: React.FC<MetricsDashboardPageProps> = ({ heal
     }));
   }, [byStrategy, effectiveRightMode]);
 
+  const accBadge = evalMethodBadge(summary?.accuracy_method || "none");
+  const routerDist = byStrategy?.router_distribution;
+  const adaptiveRow = byStrategy?.strategies.find((s) => s.strategy === "adaptive");
+
   return (
     <AppShell
       health={health}
       title="Dashboard metriche"
-      subtitle="Prestazioni misurate del sistema multi-agente su run persistite, esperimenti e dataset."
+      subtitle="Metriche reali raggruppate per strategia configurata, con separazione Esperimenti/Chat e Pass@1 su test unitari."
       titleIcon={<BarChart2 className="h-6 w-6" />}
     >
       <div className="mx-auto max-w-[1400px] space-y-6 p-4 sm:p-6 lg:p-7">
         <MetricsFilters
+          source={source}
           datasets={datasets}
           datasetId={datasetId}
           strategy={strategy}
           days={days}
           loading={loading}
+          onSourceChange={(v) => {
+            setSource(v);
+            if (v === "chat") setDatasetId("all");
+          }}
           onDatasetChange={setDatasetId}
           onStrategyChange={setStrategy}
           onDaysChange={setDays}
@@ -144,7 +167,7 @@ export const MetricsDashboardPage: React.FC<MetricsDashboardPageProps> = ({ heal
 
         {error && <ErrorNotice message={error} onRetry={() => void fetchAll()} />}
 
-        {/* 4 KPI cards fedeli a Mockup 3 (ZERO cifre inventate) */}
+        {/* 4 KPI cards (ZERO cifre inventate, metodo di valutazione sempre visibile) */}
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
           <MetricsKpiCard
             title="Accuratezza"
@@ -155,16 +178,19 @@ export const MetricsDashboardPage: React.FC<MetricsDashboardPageProps> = ({ heal
             }
             sublabel={
               summary && summary.accuracy_sample_size > 0
-                ? `Su ${summary.accuracy_sample_size} task con ground truth`
-                : "Disponibile solo per dataset etichettati con ground truth"
+                ? `Su ${summary.accuracy_sample_size} task · ${summary.accuracy_definition}`
+                : source === "chat"
+                ? "Le chat interattive non hanno ground truth automatica"
+                : "Esegui un esperimento su dataset con test unitari o ground truth"
             }
             icon={<Target className="h-5 w-5" />}
             badge={
-              summary && summary.accuracy_sample_size > 0 ? (
-                <StatusBadge tone="green">n = {summary.accuracy_sample_size}</StatusBadge>
-              ) : (
-                <StatusBadge tone="neutral">Nessuna ground truth</StatusBadge>
-              )
+              <div className="flex flex-wrap items-center gap-1.5">
+                <StatusBadge tone={accBadge.tone}>{accBadge.label}</StatusBadge>
+                {summary && summary.accuracy_sample_size > 0 && (
+                  <StatusBadge tone="purple">n = {summary.accuracy_sample_size}</StatusBadge>
+                )}
+              </div>
             }
           />
 
@@ -198,13 +224,13 @@ export const MetricsDashboardPage: React.FC<MetricsDashboardPageProps> = ({ heal
             sublabel={
               summary && summary.total_runs > 0
                 ? `Latenza reale misurata su ${summary.total_runs} esecuzioni`
-                : "Avvia una chat o un esperimento per misurare la latenza"
+                : "Nessuna esecuzione nel filtro selezionato"
             }
             icon={<Clock className="h-5 w-5" />}
           />
 
           <MetricsKpiCard
-            title="Task"
+            title={source === "experiments" ? "Task esperimenti" : source === "chat" ? "Run Chat" : "Task totali"}
             value={(summary?.total_runs ?? 0).toLocaleString("it-IT")}
             sublabel={
               summary
@@ -215,19 +241,23 @@ export const MetricsDashboardPage: React.FC<MetricsDashboardPageProps> = ({ heal
           />
         </div>
 
-        {/* 2 Grafici affiancati fedeli a Mockup 3 */}
+        {/* 2 Grafici affiancati raggruppati per STRATEGIA CONFIGURATA (zero leak tra bucket) */}
         <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
           <MetricsStrategyChart
             title={
               byStrategy?.has_ground_truth
-                ? "Accuratezza per strategia"
-                : "Run completate per strategia"
+                ? "Accuratezza per strategia configurata"
+                : "Run completate per strategia configurata"
             }
             subtitle={byStrategy?.metric_unit_note}
             icon={<BarChart2 className="h-5 w-5" />}
             data={leftChartData}
             unitSuffix={byStrategy?.has_ground_truth ? "%" : ""}
-            emptyMessage="Esegui una chat o un esperimento per popolare il grafico delle strategie."
+            emptyMessage={
+              source === "experiments"
+                ? "Avvia un esperimento (o un confronto multi-strategia) dalla pagina Esperimenti."
+                : "Nessuna run registrata nel filtro corrente."
+            }
           />
 
           <MetricsStrategyChart
@@ -243,7 +273,7 @@ export const MetricsDashboardPage: React.FC<MetricsDashboardPageProps> = ({ heal
                 ? "USD medi per run (esclude MockProvider)"
                 : effectiveRightMode === "latency"
                 ? "Secondi medi misurati per singola run"
-                : "Media token per run registrata nel database"
+                : "Media token per run raggruppata per strategia configurata"
             }
             icon={<Coins className="h-5 w-5" />}
             data={rightChartData}
@@ -280,7 +310,66 @@ export const MetricsDashboardPage: React.FC<MetricsDashboardPageProps> = ({ heal
           />
         </div>
 
-        {/* Riga inferiore: Esperimenti recenti + Dataset (fedele a Mockup 3) */}
+        {/* Pannello dedicato: Distribuzione effettiva delle scelte del Router (distinto dalla strategia configurata!) */}
+        {routerDist && summary && summary.total_runs > 0 && (
+          <section
+            aria-label="Distribuzione effettiva del Router"
+            className="rounded-2xl border border-[#EAE5FA] bg-white p-5 shadow-card"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5">
+                <Share2 className="h-5 w-5 text-[#6D4BE8]" />
+                <div>
+                  <h2 className="text-[16px] font-bold text-[#171630]">
+                    Distribuzione effettiva delle decisioni del Router
+                  </h2>
+                  <p className="text-[12px] text-[#7A759C]">
+                    Mostra i rami realmente eseguiti (distinti dalla strategia configurata: le run in
+                    fallback per verifica non disponibile non gonfiano il conteggio di Verifica).
+                  </p>
+                </div>
+              </div>
+              {adaptiveRow && adaptiveRow.run_count > 0 && (
+                <StatusBadge tone="purple">
+                  In Adaptiva ({adaptiveRow.run_count} task): {adaptiveRow.router_distribution.direct} diretti ·{" "}
+                  {adaptiveRow.router_distribution.debate_judge} dibattito ·{" "}
+                  {adaptiveRow.router_distribution.debate_judge_verify} verifica reale
+                </StatusBadge>
+              )}
+            </div>
+
+            <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
+              <div className="rounded-xl border border-[#EFEBFB] bg-[#FAF9FF] p-3.5">
+                <div className="text-[12px] font-medium text-[#6B668E]">Eseguiti: Diretto</div>
+                <div className="mt-1 text-[22px] font-extrabold text-[#171630] tabular-nums">
+                  {routerDist.direct}
+                </div>
+              </div>
+              <div className="rounded-xl border border-[#EFEBFB] bg-[#FAF9FF] p-3.5">
+                <div className="text-[12px] font-medium text-[#6B668E]">Eseguiti: Dibattito + Judge</div>
+                <div className="mt-1 text-[22px] font-extrabold text-[#5B3CE0] tabular-nums">
+                  {routerDist.debate_judge}
+                </div>
+              </div>
+              <div className="rounded-xl border border-[#EFEBFB] bg-[#FAF9FF] p-3.5">
+                <div className="text-[12px] font-medium text-[#6B668E]">Eseguiti: Verifica reale</div>
+                <div className="mt-1 text-[22px] font-extrabold text-[#15803D] tabular-nums">
+                  {routerDist.debate_judge_verify}
+                </div>
+              </div>
+              <div className="rounded-xl border border-[#FDE2B3] bg-[#FFFBF2] p-3.5">
+                <div className="text-[12px] font-medium text-[#9A5B13]">
+                  Fallback (verifica non disp.)
+                </div>
+                <div className="mt-1 text-[22px] font-extrabold text-[#B5650B] tabular-nums">
+                  {routerDist.verification_fallbacks}
+                </div>
+              </div>
+            </div>
+          </section>
+        )}
+
+        {/* Riga inferiore: Esperimenti recenti + Dataset */}
         <div className="grid grid-cols-1 gap-5 lg:grid-cols-[2fr_1fr]">
           <section className="rounded-2xl border border-[#EAE5FA] bg-white p-5 shadow-card">
             <div className="flex items-center justify-between gap-2 pb-4">
@@ -292,18 +381,20 @@ export const MetricsDashboardPage: React.FC<MetricsDashboardPageProps> = ({ heal
                 to="/experiments"
                 className="text-[12.5px] font-semibold text-[#6D4BE8] hover:underline"
               >
-                Gestisci esperimenti →
+                Apri Laboratorio Esperimenti →
               </Link>
             </div>
 
             {!summary || summary.recent_experiments.length === 0 ? (
               <div className="rounded-2xl border border-dashed border-[#E4DFF8] bg-[#FAF9FF] p-6 text-center">
                 <p className="text-[13.5px] font-semibold text-[#2C284B]">
-                  Nessun esperimento batch eseguito
+                  {source === "chat"
+                    ? "Filtro impostato su Solo Chat"
+                    : "Nessun esperimento batch eseguito"}
                 </p>
                 <p className="mt-1 text-[12.5px] text-[#757098]">
-                  Importa un dataset con ground truth e lancia un esperimento per confrontare le
-                  strategie con metriche reali.
+                  Importa un dataset con test Python e lancia un confronto multi-strategia dalla
+                  sezione Esperimenti.
                 </p>
                 <Link
                   to="/experiments"
@@ -320,7 +411,7 @@ export const MetricsDashboardPage: React.FC<MetricsDashboardPageProps> = ({ heal
                       <th className="py-2.5 pr-3">Strategia</th>
                       <th className="py-2.5 pr-3">Dataset / Nome</th>
                       <th className="py-2.5 pr-3">Accuratezza</th>
-                      <th className="py-2.5 pr-3">Costo</th>
+                      <th className="py-2.5 pr-3">Valutazione</th>
                       <th className="py-2.5">Stato</th>
                     </tr>
                   </thead>
@@ -328,6 +419,7 @@ export const MetricsDashboardPage: React.FC<MetricsDashboardPageProps> = ({ heal
                     {summary.recent_experiments.map((exp) => {
                       const st = formatRunStatus(exp.status);
                       const strat = formatStrategyLabel(exp.strategy);
+                      const em = evalMethodBadge(exp.evaluation_method);
                       return (
                         <tr key={exp.id} className="hover:bg-[#FAF9FF]">
                           <td className="py-3 pr-3 font-semibold text-[#1B1836]">
@@ -338,13 +430,13 @@ export const MetricsDashboardPage: React.FC<MetricsDashboardPageProps> = ({ heal
                               {exp.dataset_name || exp.name}
                             </Link>
                           </td>
-                          <td className="py-3 pr-3 font-medium tabular-nums">
+                          <td className="py-3 pr-3 font-semibold tabular-nums">
                             {exp.accuracy !== null
                               ? `${exp.accuracy.toFixed(1).replace(".", ",")}%`
                               : "N/D"}
                           </td>
-                          <td className="py-3 pr-3 tabular-nums text-[#555078]">
-                            {formatCost(exp.total_cost_usd, exp.cost_source)}
+                          <td className="py-3 pr-3">
+                            <StatusBadge tone={em.tone}>{em.label}</StatusBadge>
                           </td>
                           <td className="py-3">
                             <StatusBadge tone={st.tone} dot>
@@ -393,8 +485,8 @@ export const MetricsDashboardPage: React.FC<MetricsDashboardPageProps> = ({ heal
 
             <div className="mt-6 rounded-xl border border-[#EFEBFB] bg-[#FAF9FF] p-3 text-[12px] text-[#635E86]">
               {summary && summary.datasets_count > 0
-                ? "I dataset registrati sono disponibili per eseguire batch controllati nella sezione Esperimenti."
-                : "Nessun dataset importato. Puoi caricare un file JSON/JSONL o il Dataset Demo dalla pagina Dataset."}
+                ? "I dataset con test Python consentono di misurare Pass@1 reale su tutte le strategie."
+                : "Carica il Dataset Demo (5 task con assert pytest) dalla pagina Dataset per iniziare subito."}
             </div>
           </section>
         </div>

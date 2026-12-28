@@ -151,3 +151,15 @@ class LLMProvider(ABC):
         on_delta=None,
     ) -> tuple[str, UsageStats]:
         """Sintetizza la risposta finale coerente con il verdetto del Judge."""
+
+    @abstractmethod
+    async def refine_coding_proposal(
+        self,
+        prompt: str,
+        previous_proposal: str,
+        previous_diff: Optional[str],
+        judge_result: JudgeResult,
+        repo_context: Optional[RepoContext],
+        on_delta=None,
+    ) -> CodingResult:
+        """Produce una revisione v2 della proposta/patch recependo le criticità del Judge."""

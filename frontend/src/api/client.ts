@@ -6,15 +6,20 @@ import type {
   DatasetOut,
   DebateDetailResponse,
   DebateMode,
+  ExperimentComparisonOut,
   ExperimentDetailOut,
   ExperimentOut,
   ExperimentStrategy,
   HealthResponse,
   MetricsByStrategyResponse,
+  MetricsSourceFilter,
   MetricsSummaryResponse,
   PatchArtifactOut,
+  ProjectFilesOut,
   ProjectOut,
+  RefineRunResponse,
   ReplayResponse,
+  ResetDatabaseResponse,
   RouterConfigResponse,
   RouterPolicyConfig,
   RunEventOut,
@@ -58,6 +63,8 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 export const api = {
   getHealth: () => request<HealthResponse>("/api/health"),
   getProjects: () => request<ProjectOut[]>("/api/projects"),
+  getProjectFiles: (projectId: string) =>
+    request<ProjectFilesOut>(`/api/projects/${projectId}/files`),
 
   // Conversations
   listConversations: () => request<ConversationOut[]>("/api/conversations"),
@@ -86,7 +93,12 @@ export const api = {
     ),
   sendMessage: (
     conversationId: string,
-    body: { content: string; debate_mode: DebateMode; force_verification?: boolean }
+    body: {
+      content: string;
+      debate_mode: DebateMode;
+      force_verification?: boolean;
+      selected_files?: string[];
+    }
   ) =>
     request<SendMessageResponse>(`/api/conversations/${conversationId}/messages`, {
       method: "POST",
@@ -100,21 +112,41 @@ export const api = {
     request<{ run_id: string; status: string; cancelled: boolean }>(`/api/runs/${runId}/cancel`, {
       method: "POST",
     }),
-  getRunPatch: (runId: string) => request<PatchArtifactOut>(`/api/runs/${runId}/patch`),
+  refineRun: (runId: string) =>
+    request<RefineRunResponse>(`/api/runs/${runId}/refine`, {
+      method: "POST",
+    }),
+  getRunPatch: (runId: string, revision?: number) =>
+    request<PatchArtifactOut>(
+      `/api/runs/${runId}/patch${revision ? `?revision=${revision}` : ""}`
+    ),
+  getRunPatches: (runId: string) => request<PatchArtifactOut[]>(`/api/runs/${runId}/patches`),
   getRunDebate: (runId: string) => request<DebateDetailResponse>(`/api/runs/${runId}/debate`),
   getRunReplay: (runId: string) => request<ReplayResponse>(`/api/runs/${runId}/replay`),
 
   // Metrics
-  getMetricsSummary: (params: { dataset_id?: string; strategy?: string; days?: number }) => {
+  getMetricsSummary: (params: {
+    source?: MetricsSourceFilter;
+    dataset_id?: string;
+    strategy?: string;
+    days?: number;
+  }) => {
     const qs = new URLSearchParams();
+    if (params.source) qs.set("source", params.source);
     if (params.dataset_id && params.dataset_id !== "all") qs.set("dataset_id", params.dataset_id);
     if (params.strategy && params.strategy !== "all") qs.set("strategy", params.strategy);
     if (params.days && params.days > 0) qs.set("days", String(params.days));
     const q = qs.toString();
     return request<MetricsSummaryResponse>(`/api/metrics/summary${q ? `?${q}` : ""}`);
   },
-  getMetricsByStrategy: (params: { dataset_id?: string; strategy?: string; days?: number }) => {
+  getMetricsByStrategy: (params: {
+    source?: MetricsSourceFilter;
+    dataset_id?: string;
+    strategy?: string;
+    days?: number;
+  }) => {
     const qs = new URLSearchParams();
+    if (params.source) qs.set("source", params.source);
     if (params.dataset_id && params.dataset_id !== "all") qs.set("dataset_id", params.dataset_id);
     if (params.strategy && params.strategy !== "all") qs.set("strategy", params.strategy);
     if (params.days && params.days > 0) qs.set("days", String(params.days));
@@ -140,16 +172,29 @@ export const api = {
   deleteDataset: (id: string) =>
     request<void>(`/api/datasets/${id}`, { method: "DELETE" }),
 
-  // Experiments
+  // Experiments & Comparisons
   listExperiments: () => request<ExperimentOut[]>("/api/experiments"),
+  listComparisons: () => request<ExperimentComparisonOut[]>("/api/experiments/comparisons"),
   getExperiment: (id: string) => request<ExperimentDetailOut>(`/api/experiments/${id}`),
   createExperiment: (body: {
     name: string;
     dataset_id: string;
     strategy: ExperimentStrategy;
     max_items: number;
+    max_refinement_cycles?: number;
   }) =>
     request<ExperimentOut>("/api/experiments", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  compareExperiments: (body: {
+    name: string;
+    dataset_id: string;
+    strategies: ExperimentStrategy[];
+    max_items: number;
+    max_refinement_cycles?: number;
+  }) =>
+    request<ExperimentComparisonOut>("/api/experiments/compare", {
       method: "POST",
       body: JSON.stringify(body),
     }),
@@ -176,6 +221,11 @@ export const api = {
       method: "PUT",
       body: JSON.stringify(body),
     }),
+  resetDatabase: () =>
+    request<ResetDatabaseResponse>("/api/settings/reset-database", {
+      method: "POST",
+      body: JSON.stringify({ confirm: true }),
+    }),
 };
 
 export const SSE_EVENT_TYPES = [
@@ -194,6 +244,7 @@ export const SSE_EVENT_TYPES = [
   "verification_started",
   "verification_result",
   "judge_decision",
+  "refinement_started",
   "final_response",
   "run_finished",
   "run_failed",

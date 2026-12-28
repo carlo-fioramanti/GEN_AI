@@ -1,5 +1,5 @@
 import React from "react";
-import { Check, Trophy } from "lucide-react";
+import { Check, RefreshCw, Trophy, Wrench } from "lucide-react";
 import { formatVerdict } from "../../utils/format";
 import { StatusBadge } from "../common/StatusBadge";
 
@@ -8,6 +8,9 @@ interface JudgeVerdictCardProps {
   summary: string;
   issues?: string[];
   suggestedAction?: string | null;
+  onRequestRefinement?: () => void;
+  refining?: boolean;
+  hasRefinement?: boolean;
 }
 
 export const JudgeVerdictCard: React.FC<JudgeVerdictCardProps> = ({
@@ -15,6 +18,9 @@ export const JudgeVerdictCard: React.FC<JudgeVerdictCardProps> = ({
   summary,
   issues = [],
   suggestedAction,
+  onRequestRefinement,
+  refining = false,
+  hasRefinement = false,
 }) => {
   const verdictMeta = formatVerdict(verdict);
 
@@ -55,6 +61,31 @@ export const JudgeVerdictCard: React.FC<JudgeVerdictCardProps> = ({
         <div className="mt-3 rounded-xl border border-[#E4DDFB] bg-white/80 px-3.5 py-2 text-[12.5px] text-[#3F3A60]">
           <span className="font-semibold text-[#5635CE]">Azione consigliata:</span>{" "}
           {suggestedAction}
+        </div>
+      )}
+
+      {verdict === "changes_requested" && onRequestRefinement && (
+        <div className="mt-3.5 flex flex-wrap items-center gap-2.5 pt-2.5 border-t border-[#E6DFFA]">
+          <button
+            type="button"
+            disabled={refining}
+            onClick={onRequestRefinement}
+            className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-[#7452F0] to-[#6340DF] px-3.5 py-2 text-[12.5px] font-semibold text-white shadow-[0_3px_10px_rgba(109,75,232,0.28)] hover:from-[#6844E8] hover:to-[#5432CC] disabled:opacity-50 transition"
+          >
+            {refining ? (
+              <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Wrench className="h-3.5 w-3.5" />
+            )}
+            {refining
+              ? "Generazione revisione v2 in corso..."
+              : "Chiedi ad Agente Code di correggere la proposta secondo il Judge"}
+          </button>
+          {hasRefinement && (
+            <StatusBadge tone="green" icon={<Check className="h-3.5 w-3.5" />}>
+              Revisione v2 disponibile
+            </StatusBadge>
+          )}
         </div>
       )}
     </div>

@@ -1,4 +1,4 @@
-"""API per esecuzione e monitoraggio batch di Esperimenti."""
+"""API per esecuzione e monitoraggio batch di Esperimenti e Confronti multi-strategia."""
 
 from __future__ import annotations
 
@@ -8,10 +8,17 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.schemas import ExperimentCreateRequest, ExperimentDetailOut, ExperimentOut
+from app.schemas import (
+    ExperimentCompareRequest,
+    ExperimentComparisonOut,
+    ExperimentCreateRequest,
+    ExperimentDetailOut,
+    ExperimentOut,
+)
 from app.services.experiment_service import (
     experiment_runner,
     get_experiment_detail,
+    list_comparisons,
     list_experiments,
 )
 
@@ -21,6 +28,22 @@ router = APIRouter(prefix="/api/experiments", tags=["experiments"])
 @router.get("", response_model=List[ExperimentOut])
 def get_experiments(db: Session = Depends(get_db)) -> List[ExperimentOut]:
     return list_experiments(db)
+
+
+@router.get("/comparisons", response_model=List[ExperimentComparisonOut])
+def get_experiment_comparisons(db: Session = Depends(get_db)) -> List[ExperimentComparisonOut]:
+    return list_comparisons(db)
+
+
+@router.post("/compare", response_model=ExperimentComparisonOut, status_code=status.HTTP_202_ACCEPTED)
+async def create_comparison(
+    payload: ExperimentCompareRequest,
+    db: Session = Depends(get_db),
+) -> ExperimentComparisonOut:
+    try:
+        return experiment_runner.start_comparison(db, payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.post("", response_model=ExperimentOut, status_code=status.HTTP_202_ACCEPTED)

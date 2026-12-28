@@ -10,7 +10,6 @@ interface AppShellProps {
   titleIcon?: React.ReactNode;
   headerBadges?: React.ReactNode;
   headerActions?: React.ReactNode;
-  sidebarExtra?: React.ReactNode;
   children: React.ReactNode;
 }
 
@@ -21,7 +20,6 @@ export const AppShell: React.FC<AppShellProps> = ({
   titleIcon,
   headerBadges,
   headerActions,
-  sidebarExtra,
   children,
 }) => {
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -33,7 +31,6 @@ export const AppShell: React.FC<AppShellProps> = ({
         health={health}
         mobileOpen={mobileOpen}
         onCloseMobile={() => setMobileOpen(false)}
-        extraContent={sidebarExtra}
       />
 
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">

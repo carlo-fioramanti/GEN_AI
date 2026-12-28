@@ -13,15 +13,20 @@ describe("DebateDetailPage", () => {
     vi.spyOn(api, "getRunDebate").mockResolvedValue({
       run: {
         id: "run_1",
-        conversation_id: "conv_1",
-        user_message_id: "msg_1",
+        conversation_id: null,
+        user_message_id: null,
         project_id: null,
-        experiment_id: null,
-        dataset_id: null,
+        experiment_id: "exp_1",
+        dataset_id: "ds_1",
         task_prompt: "Trova il cammino più breve tra due nodi usando BFS.",
         debate_mode: "auto",
         force_verification: false,
+        max_refinement_cycles: 0,
+        refinement_count: 0,
+        configured_strategy: "adaptive",
+        requested_strategy: "debate_judge",
         selected_strategy: "debate_judge",
+        fallback_reason: null,
         status: "completed",
         provider: "mock",
         model: "mock-deterministic-v1",
@@ -33,16 +38,22 @@ describe("DebateDetailPage", () => {
         latency_ms: 1450,
         total_rounds: 2,
         ground_truth: null,
-        predicted_correctness: null,
+        predicted_correctness: true,
+        evaluation_method: "unit_tests",
+        evaluation_details: null,
         error: null,
         started_at: "2026-12-21T10:24:00Z",
         ended_at: "2026-12-21T10:24:02Z",
       },
-      conversation_title: "BFS",
+      context_label: "Esperimento: Benchmark BFS",
+      conversation_title: null,
+      experiment_name: "Benchmark BFS",
       project_name: null,
       issue_difficulty: "medium",
       difficulty_reason: "Grafo non pesato",
       route_strategy: "debate_judge",
+      requested_strategy: "debate_judge",
+      fallback_reason: null,
       route_reason: "Difficoltà media.",
       route_signals: {},
       participants: [
@@ -51,19 +62,29 @@ describe("DebateDetailPage", () => {
         { id: "reviewer_b", display_name: "Agente Critic", status: "completed" },
         { id: "judge", display_name: "Agente Judge", status: "completed" },
       ],
+      initial_proposal: {
+        event_id: "e1",
+        message_id: "m1",
+        actor: "coding_agent",
+        display_name: "Agente Code",
+        text: "Propongo BFS con deque.",
+        timestamp: "2026-12-21T10:24:01Z",
+        is_demo: true,
+      },
+      refinement_proposal: null,
       rounds: [
         {
           round_index: 1,
-          title: "Proposte e prime valutazioni",
+          title: "Valutazioni indipendenti (parallelo)",
           status: "completed",
-          participants: ["coding_agent", "reviewer_a"],
+          participants: ["reviewer_a", "reviewer_b"],
           messages: [
             {
-              event_id: "e1",
-              message_id: "m1",
-              actor: "coding_agent",
-              display_name: "Agente Code",
-              text: "Propongo BFS con deque.",
+              event_id: "e2",
+              message_id: "m2",
+              actor: "reviewer_a",
+              display_name: "Agente Research",
+              text: "BFS garantisce il cammino minimo.",
               timestamp: "2026-12-21T10:24:01Z",
               is_demo: true,
             },
@@ -73,11 +94,11 @@ describe("DebateDetailPage", () => {
           round_index: 2,
           title: "Validazione e convergenza",
           status: "completed",
-          participants: ["reviewer_b", "judge"],
+          participants: ["reviewer_a", "reviewer_b"],
           messages: [
             {
-              event_id: "e2",
-              message_id: "m2",
+              event_id: "e3",
+              message_id: "m3",
               actor: "reviewer_b",
               display_name: "Agente Critic",
               text: "La proposta è corretta ed efficiente.",
@@ -97,6 +118,8 @@ describe("DebateDetailPage", () => {
       },
       final_response: "Applica la BFS esplorando il grafo per livelli.",
       patch: null,
+      patches: [],
+      last_event_seq: 12,
     });
 
     render(
@@ -108,10 +131,15 @@ describe("DebateDetailPage", () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByText(/Round 1 — Proposte e prime valutazioni/i)).toBeInTheDocument();
+      expect(screen.getByTestId("initial-proposal-block")).toHaveTextContent(
+        "Propongo BFS con deque."
+      );
     });
 
+    expect(screen.getByText(/Round 1 — Valutazioni indipendenti/i)).toBeInTheDocument();
     expect(screen.getByText(/Round 2 — Validazione e convergenza/i)).toBeInTheDocument();
+    expect(screen.getByText("Torna a Esperimenti")).toBeInTheDocument();
+    expect(screen.getByText(/PASS · Test unitari \(Pass@1\)/i)).toBeInTheDocument();
     expect(screen.getByTestId("judge-verdict-card")).toHaveTextContent("Soluzione approvata");
     expect(screen.getByTestId("final-answer-card")).toHaveTextContent(
       "Applica la BFS esplorando il grafo per livelli."

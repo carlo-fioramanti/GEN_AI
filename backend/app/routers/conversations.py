@@ -1,4 +1,4 @@
-"""API per conversazioni, invio messaggi (202 Accepted) e streaming SSE con resume."""
+"""API per conversazioni interattive, invio messaggi (202 Accepted) e streaming SSE con resume."""
 
 from __future__ import annotations
 
@@ -25,12 +25,22 @@ from app.schemas import (
     SendMessageResponse,
     TimelineResponse,
 )
-from app.services.event_bus import event_bus, run_event_to_schema
+from app.services.event_bus import event_bus
 from app.services.experiment_service import run_to_summary
 from app.services.orchestrator import orchestrator
 from app.services.repo_service import resolve_authorized_repo_path
 
 router = APIRouter(prefix="/api/conversations", tags=["conversations"])
+
+
+def _chat_mode_to_configured_strategy(debate_mode: str, force_verification: bool) -> str:
+    if debate_mode == "never":
+        return "direct"
+    if debate_mode == "always" and force_verification:
+        return "verify"
+    if debate_mode == "always":
+        return "always"
+    return "adaptive"
 
 
 def _build_conversation_out(db: Session, conv: Conversation) -> ConversationOut:
@@ -91,32 +101,14 @@ def create_conversation(
 
 
 @router.get("", response_model=List[ConversationOut])
-def list_conversations(
-    include_experiments: bool = Query(default=False),
-    db: Session = Depends(get_db),
-) -> List[ConversationOut]:
+def list_conversations(db: Session = Depends(get_db)) -> List[ConversationOut]:
+    # Le conversazioni appartengono esclusivamente alla Chat interattiva (gli esperimenti non ne creano mai).
     rows = (
         db.execute(select(Conversation).order_by(Conversation.updated_at.desc()))
         .scalars()
         .all()
     )
-    results: List[ConversationOut] = []
-    for conv in rows:
-        if not include_experiments and conv.title.startswith("["):
-            # Filtra le micro-conversazioni generate dai batch esperimenti dalla lista chat manuale
-            exp_run = (
-                db.execute(
-                    select(Run.id)
-                    .where(Run.conversation_id == conv.id, Run.experiment_id.is_not(None))
-                    .limit(1)
-                )
-                .scalars()
-                .first()
-            )
-            if exp_run:
-                continue
-        results.append(_build_conversation_out(db, conv))
-    return results
+    return [_build_conversation_out(db, conv) for conv in rows]
 
 
 @router.get("/{conversation_id}", response_model=ConversationOut)
@@ -162,7 +154,6 @@ def delete_conversation(conversation_id: str, db: Session = Depends(get_db)) -> 
     conv = db.get(Conversation, conversation_id)
     if conv is None:
         raise HTTPException(status_code=404, detail="Conversazione non trovata.")
-    # Cancella eventuali run attive nella conversazione
     active_runs = (
         db.execute(select(Run.id).where(Run.conversation_id == conversation_id)).scalars().all()
     )
@@ -229,7 +220,6 @@ async def send_message(
     if not text:
         raise HTTPException(status_code=400, detail="Il messaggio non può essere vuoto.")
 
-    # Aggiorna il titolo dal primo messaggio se la chat ha il titolo di default
     if conv.title == "Nuova conversazione":
         conv.title = text[:64].strip() + ("…" if len(text) > 64 else "")
     conv.default_debate_mode = payload.debate_mode
@@ -258,6 +248,14 @@ async def send_message(
             task_prompt=text,
             debate_mode=payload.debate_mode,
             force_verification=payload.force_verification,
+            selected_files_json=(
+                json.dumps(payload.selected_files, ensure_ascii=False)
+                if payload.selected_files
+                else None
+            ),
+            configured_strategy=_chat_mode_to_configured_strategy(
+                payload.debate_mode, payload.force_verification
+            ),
             status="queued",
             provider=provider.name,
             model=provider.model_for_role("coding_agent"),
@@ -266,7 +264,6 @@ async def send_message(
     )
     db.commit()
 
-    # Persisti e trasmetti l'evento user_message prima di avviare la run
     await event_bus.emit(
         conversation_id,
         run_id,
@@ -302,7 +299,6 @@ async def stream_conversation_events(
         queue = event_bus.subscribe(conversation_id)
         last_sent_seq = start_seq
         try:
-            # 1. Replay DB degli eventi mancanti dopo start_seq
             with SessionLocal() as db:
                 backlog = event_bus.load_events_after(db, conversation_id, after_seq=last_sent_seq)
             for evt in backlog:
@@ -311,12 +307,16 @@ async def stream_conversation_events(
                     data = evt.model_dump_json()
                     yield f"id: {evt.seq}\nevent: {evt.type}\ndata: {data}\n\n"
 
-            # 2. Stream in tempo reale con deduplicazione su seq e heartbeat ogni 15s
             while True:
                 if await request.is_disconnected():
                     break
                 try:
                     evt = await asyncio.wait_for(queue.get(), timeout=15.0)
+                    # I delta effimeri (seq == 0) vivono solo in RAM: non avanzano Last-Event-ID
+                    if evt.seq == 0:
+                        data = evt.model_dump_json()
+                        yield f"event: {evt.type}\ndata: {data}\n\n"
+                        continue
                     if evt.seq <= last_sent_seq:
                         continue
                     last_sent_seq = evt.seq

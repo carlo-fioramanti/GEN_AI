@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from "react";
-import { Database, Eye, Sparkles, Trash2, Upload } from "lucide-react";
+import { Code2, Database, Eye, Sparkles, Trash2, Upload } from "lucide-react";
 import { api } from "../api/client";
 import { ErrorNotice } from "../components/common/ErrorNotice";
 import { StatusBadge } from "../components/common/StatusBadge";
@@ -11,8 +11,8 @@ interface DatasetsPageProps {
   health: HealthResponse | null;
 }
 
-const SAMPLE_JSONL = `{"id":"task_01","prompt":"Scrivi una funzione Python BFS per il cammino minimo.","expected_answer":"BFS con deque","expected_keywords":["bfs","deque"]}
-{"id":"task_02","prompt":"Aggiungi una docstring alla funzione foo.","expected_answer":"docstring","expected_keywords":["foo","def"]}`;
+const SAMPLE_JSONL = `{"id":"task_01","prompt":"Scrivi una funzione Python shortest_path_bfs(graph, start, goal) usando BFS.","entry_point":"shortest_path_bfs","test_code":"assert shortest_path_bfs({'A':['B'],'B':[]}, 'A', 'B') == ['A','B']"}
+{"id":"task_02","prompt":"Scrivi una funzione Python format_greeting(name) che rimuove gli spazi superflui.","entry_point":"format_greeting","test_code":"assert format_greeting('  Marco ') == 'Ciao, Marco!'"}`;
 
 export const DatasetsPage: React.FC<DatasetsPageProps> = ({ health }) => {
   const [datasets, setDatasets] = useState<DatasetOut[]>([]);
@@ -20,7 +20,6 @@ export const DatasetsPage: React.FC<DatasetsPageProps> = ({ health }) => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  // Import form
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [format, setFormat] = useState<"jsonl" | "json">("jsonl");
@@ -119,7 +118,7 @@ export const DatasetsPage: React.FC<DatasetsPageProps> = ({ health }) => {
     <AppShell
       health={health}
       title="Dataset"
-      subtitle="Importa dataset strutturati JSON/JSONL con ground truth facoltativa per esperimenti e metriche."
+      subtitle="Importa dataset JSON/JSONL con test unitari Python (Pass@1) o ground truth per esperimenti comparativi."
       titleIcon={<Database className="h-6 w-6" />}
       headerActions={
         <button
@@ -129,7 +128,7 @@ export const DatasetsPage: React.FC<DatasetsPageProps> = ({ health }) => {
           className="inline-flex items-center gap-1.5 rounded-xl bg-[#EFEAFF] px-3.5 py-2 text-[12.5px] font-semibold text-[#5837D4] hover:bg-[#E4DCFF] disabled:opacity-50 transition"
         >
           <Sparkles className="h-4 w-4" />
-          Carica Dataset Demo (5 task)
+          Carica Dataset Demo (5 task · Pass@1)
         </button>
       }
     >
@@ -144,13 +143,13 @@ export const DatasetsPage: React.FC<DatasetsPageProps> = ({ health }) => {
               <button
                 type="button"
                 onClick={() => {
-                  setName("Mini dataset di prova");
+                  setName("Mini benchmark Python Pass@1");
                   setFormat("jsonl");
                   setRawContent(SAMPLE_JSONL);
                 }}
                 className="text-[12px] font-semibold text-[#6D4BE8] hover:underline"
               >
-                Inserisci esempio JSONL
+                Inserisci esempio con test_code
               </button>
             </div>
 
@@ -163,7 +162,7 @@ export const DatasetsPage: React.FC<DatasetsPageProps> = ({ health }) => {
                     required
                     value={name}
                     onChange={(e) => setName(e.target.value)}
-                    placeholder="es. Bugfix Python v1"
+                    placeholder="es. HumanEval subset"
                     className="mt-1 w-full rounded-xl border border-[#E4DFF8] bg-[#FAF9FF] px-3 py-2 text-[13.5px] focus:border-[#6D4BE8] focus:bg-white focus:outline-none"
                   />
                 </label>
@@ -193,11 +192,11 @@ export const DatasetsPage: React.FC<DatasetsPageProps> = ({ health }) => {
               </label>
 
               <div>
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-2">
                   <span className="text-[12px] font-semibold text-[#565178]">
-                    Contenuto JSON/JSONL (campi: prompt, expected_answer?, expected_keywords?)
+                    Campi: prompt, test_code? (consigliato per Pass@1), entry_point?, expected_keywords?
                   </span>
-                  <label className="inline-flex cursor-pointer items-center gap-1 text-[12px] font-semibold text-[#6D4BE8] hover:underline">
+                  <label className="inline-flex shrink-0 cursor-pointer items-center gap-1 text-[12px] font-semibold text-[#6D4BE8] hover:underline">
                     <Upload className="h-3.5 w-3.5" />
                     Carica file
                     <input
@@ -243,8 +242,9 @@ export const DatasetsPage: React.FC<DatasetsPageProps> = ({ health }) => {
                   Nessun dataset registrato
                 </p>
                 <p className="mt-1 text-[12.5px] text-[#757098]">
-                  Importa un file JSON/JSONL oppure usa &ldquo;Carica Dataset Demo&rdquo; per
-                  sperimentare subito batch e calcolo reale dell&apos;accuratezza.
+                  Importa un file JSON/JSONL con campo <code>test_code</code> oppure usa
+                  &ldquo;Carica Dataset Demo&rdquo; per testare subito Pass@1 e confronti tra
+                  strategie.
                 </p>
               </div>
             ) : (
@@ -258,9 +258,13 @@ export const DatasetsPage: React.FC<DatasetsPageProps> = ({ health }) => {
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="font-bold text-[14.5px] text-[#171630]">{ds.name}</span>
                         {ds.is_demo && <StatusBadge tone="purple">Demo</StatusBadge>}
-                        <StatusBadge tone={ds.has_ground_truth ? "green" : "neutral"}>
-                          {ds.has_ground_truth ? "Con ground truth" : "Senza ground truth"}
-                        </StatusBadge>
+                        {ds.has_executable_tests ? (
+                          <StatusBadge tone="green">Test Python Pass@1</StatusBadge>
+                        ) : ds.has_ground_truth ? (
+                          <StatusBadge tone="amber">Solo keyword (euristico)</StatusBadge>
+                        ) : (
+                          <StatusBadge tone="neutral">Senza ground truth</StatusBadge>
+                        )}
                       </div>
                       {ds.description && (
                         <p className="mt-1 text-[12.5px] text-[#69648B]">{ds.description}</p>
@@ -317,30 +321,36 @@ export const DatasetsPage: React.FC<DatasetsPageProps> = ({ health }) => {
               </button>
             </div>
 
-            <div className="mt-4 space-y-2.5">
+            <div className="mt-4 space-y-3">
               {preview.items.map((item) => (
                 <div
                   key={item.id}
                   className="rounded-xl border border-[#EFEBFB] bg-[#FAF9FF] p-3.5 text-[13px]"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="font-mono text-[11.5px] font-semibold text-[#5E3EE0]">
-                      {item.external_id}
-                    </span>
-                    {item.difficulty_hint && (
-                      <StatusBadge tone="amber">Hint: {item.difficulty_hint}</StatusBadge>
-                    )}
-                  </div>
-                  <p className="mt-1 font-medium text-[#1C1938]">{item.prompt}</p>
-                  {(item.expected_answer || item.expected_keywords.length > 0) && (
-                    <div className="mt-1.5 text-[12px] text-[#5B567E]">
-                      <strong>Ground truth:</strong> {item.expected_answer || "—"}{" "}
-                      {item.expected_keywords.length > 0 && (
-                        <span className="ml-1 font-mono text-[11px] text-[#15803D]">
-                          [{item.expected_keywords.join(", ")}]
+                    <div className="flex items-center gap-2">
+                      <span className="font-mono text-[11.5px] font-semibold text-[#5E3EE0]">
+                        {item.external_id}
+                      </span>
+                      {item.entry_point && (
+                        <span className="inline-flex items-center gap-1 rounded bg-[#EFEAFF] px-1.5 py-0.5 font-mono text-[11px] text-[#5535CC]">
+                          <Code2 className="h-3 w-3" />
+                          {item.entry_point}()
                         </span>
                       )}
                     </div>
+                    <div className="flex items-center gap-1.5">
+                      {item.test_code && <StatusBadge tone="green">Test pytest</StatusBadge>}
+                      {item.difficulty_hint && (
+                        <StatusBadge tone="amber">Hint: {item.difficulty_hint}</StatusBadge>
+                      )}
+                    </div>
+                  </div>
+                  <p className="mt-1.5 font-medium text-[#1C1938]">{item.prompt}</p>
+                  {item.test_code && (
+                    <pre className="mt-2 overflow-x-auto rounded-lg bg-[#1A1730] p-2.5 font-mono text-[11.5px] text-[#D7D1F5]">
+                      {item.test_code}
+                    </pre>
                   )}
                 </div>
               ))}
