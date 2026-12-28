@@ -50,6 +50,16 @@ export const AGENT_META: Record<string, AgentVisualMeta> = {
     ringClass: "ring-[#E68A1E]/20",
     dotColor: "#E68A1E",
   },
+  simulator_agent: {
+    id: "simulator_agent",
+    displayName: "Agente Simulatore",
+    shortRole: "Simulazione conseguenze (Cond. E)",
+    bgClass: "bg-[#EEF0FF]",
+    textClass: "text-[#4338CA]",
+    borderClass: "border-[#D4D8FE]",
+    ringClass: "ring-[#4338CA]/20",
+    dotColor: "#4338CA",
+  },
   difficulty_estimator: {
     id: "difficulty_estimator",
     displayName: "Difficulty Estimator",

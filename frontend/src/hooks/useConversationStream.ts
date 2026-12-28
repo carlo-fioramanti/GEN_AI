@@ -53,8 +53,16 @@ export function useConversationStream(conversationId: string | null) {
 
   const lastSeqRef = useRef<number>(0);
   const seenIdsRef = useRef<Set<string>>(new Set());
+  const activeConvIdRef = useRef<string | null>(conversationId);
+  const refreshSeqRef = useRef<number>(0);
+
+  useEffect(() => {
+    activeConvIdRef.current = conversationId;
+  }, [conversationId]);
 
   const appendEventDedup = useCallback((evt: RunEventOut) => {
+    // Isolamento rigoroso per ID conversazione: ignora eventi estranei o privi di conversation_id
+    if (!evt.conversation_id || evt.conversation_id !== activeConvIdRef.current) return;
     if (seenIdsRef.current.has(evt.id)) return;
     seenIdsRef.current.add(evt.id);
 
@@ -126,14 +134,19 @@ export function useConversationStream(conversationId: string | null) {
   }, []);
 
   const refreshTimeline = useCallback(async (convId: string) => {
+    const reqToken = ++refreshSeqRef.current;
     setLoading(true);
     setError(null);
     try {
       const snap = await api.getTimeline(convId, 0);
+      // Previene overwrite da risposte tardive dopo cambio conversazione/pagina
+      if (activeConvIdRef.current !== convId || refreshSeqRef.current !== reqToken) {
+        return 0;
+      }
       setConversation(snap.conversation);
       setRuns(snap.runs);
       const sorted = [...snap.events]
-        .filter((e) => e.type !== "agent_message_delta")
+        .filter((e) => e.type !== "agent_message_delta" && e.conversation_id === convId)
         .sort((a, b) => a.seq - b.seq);
       seenIdsRef.current = new Set(sorted.map((e) => e.id));
       lastSeqRef.current = snap.last_seq;
@@ -141,10 +154,14 @@ export function useConversationStream(conversationId: string | null) {
       setStreamingDrafts({});
       return snap.last_seq;
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Errore nel caricamento della conversazione.");
+      if (activeConvIdRef.current === convId && refreshSeqRef.current === reqToken) {
+        setError(err instanceof Error ? err.message : "Errore nel caricamento della conversazione.");
+      }
       return 0;
     } finally {
-      setLoading(false);
+      if (activeConvIdRef.current === convId && refreshSeqRef.current === reqToken) {
+        setLoading(false);
+      }
     }
   }, []);
 

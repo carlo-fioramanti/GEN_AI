@@ -26,16 +26,20 @@ from app.schemas import (
     DebateRoundMessageOut,
     DebateRoundOut,
     JudgeVerdictOut,
+    MetricsSourceFilter,
     PatchArtifactOut,
     PatchFileSummary,
+    ProviderModeFilter,
     RefineRunResponse,
     ReplayResponse,
     RunSummaryOut,
+    SimulationOut,
     VerificationOut,
 )
 from app.services.event_bus import run_event_to_schema
 from app.services.experiment_service import run_to_summary
 from app.services.orchestrator import orchestrator
+from app.services.origin_utils import classify_run_origin, is_mock_provider
 
 router = APIRouter(prefix="/api/runs", tags=["runs"])
 
@@ -79,10 +83,34 @@ def _resolve_run_context(db: Session, run: Run) -> tuple[str, Optional[str], Opt
 @router.get("", response_model=List[RunSummaryOut])
 def list_runs(
     limit: int = Query(default=40, ge=1, le=200),
+    source: MetricsSourceFilter = Query(default="all"),
+    provider_mode: ProviderModeFilter = Query(default="all"),
+    experiment_id: Optional[str] = Query(default=None),
     db: Session = Depends(get_db),
 ) -> List[RunSummaryOut]:
-    rows = db.execute(select(Run).order_by(Run.started_at.desc()).limit(limit)).scalars().all()
-    return [run_to_summary(r) for r in rows]
+    stmt = select(Run).order_by(Run.started_at.desc())
+    if experiment_id:
+        stmt = stmt.where(Run.experiment_id == experiment_id)
+    rows = db.execute(stmt).scalars().all()
+
+    filtered: List[Run] = []
+    for r in rows:
+        origin = classify_run_origin(r)
+        if source == "experiments" and origin != "experiment":
+            continue
+        if source == "chat" and origin != "chat":
+            continue
+        if source == "ambiguous" and origin != "ambiguous":
+            continue
+        mock_flag = is_mock_provider(r.provider, r.measurement_source)
+        if provider_mode == "real" and mock_flag:
+            continue
+        if provider_mode == "mock" and not mock_flag:
+            continue
+        filtered.append(r)
+        if len(filtered) >= limit:
+            break
+    return [run_to_summary(r) for r in filtered]
 
 
 @router.get("/{run_id}", response_model=RunSummaryOut)
@@ -235,6 +263,7 @@ def get_run_debate(run_id: str, db: Session = Depends(get_db)) -> DebateDetailRe
 
     initial_proposal: Optional[DebateRoundMessageOut] = None
     refinement_proposal: Optional[DebateRoundMessageOut] = None
+    simulation: Optional[SimulationOut] = None
     rounds_map: Dict[int, DebateRoundOut] = {}
     participants_seen: List[str] = []
     participant_status: Dict[str, str] = {}
@@ -246,7 +275,13 @@ def get_run_debate(run_id: str, db: Session = Depends(get_db)) -> DebateDetailRe
         etype = evt.type
         p = evt.payload
 
-        if etype == "agent_started" and evt.actor in {"coding_agent", "reviewer_a", "reviewer_b", "judge"}:
+        if etype == "agent_started" and evt.actor in {
+            "coding_agent",
+            "reviewer_a",
+            "reviewer_b",
+            "simulator_agent",
+            "judge",
+        }:
             if evt.actor not in participants_seen:
                 participants_seen.append(evt.actor)
             participant_status[evt.actor] = "running"
@@ -276,6 +311,7 @@ def get_run_debate(run_id: str, db: Session = Depends(get_db)) -> DebateDetailRe
             "coding_agent",
             "reviewer_a",
             "reviewer_b",
+            "simulator_agent",
             "judge",
         }:
             if evt.actor not in participants_seen:
@@ -305,6 +341,10 @@ def get_run_debate(run_id: str, db: Session = Depends(get_db)) -> DebateDetailRe
             if evt.actor == "judge":
                 continue
 
+            # Condizione E (Simulazione): resa nella card SimulationOut, non nei round di dibattito
+            if evt.actor == "simulator_agent":
+                continue
+
             # Blocco 2: Round 1..N riservati esclusivamente al confronto Research <-> Critic
             ridx = int(p.get("round_index") or 1)
             if ridx not in rounds_map:
@@ -322,6 +362,19 @@ def get_run_debate(run_id: str, db: Session = Depends(get_db)) -> DebateDetailRe
             if evt.actor not in rounds_map[ridx].participants:
                 rounds_map[ridx].participants.append(evt.actor)
 
+        elif etype == "simulation_completed":
+            if "simulator_agent" not in participants_seen:
+                participants_seen.append("simulator_agent")
+            participant_status["simulator_agent"] = "completed"
+            simulation = SimulationOut(
+                risk_assessment=str(p.get("risk_assessment") or "medium"),
+                recommended_decision=str(p.get("recommended_decision") or "uncertain"),
+                predicted_consequences=list(p.get("predicted_consequences") or []),
+                potential_failures=list(p.get("potential_failures") or []),
+                public_message=str(p.get("public_message") or ""),
+                timestamp=evt.timestamp,
+            )
+
         elif etype == "verification_result":
             verification = VerificationOut(
                 status=str(p.get("status") or "unavailable"),
@@ -329,6 +382,9 @@ def get_run_debate(run_id: str, db: Session = Depends(get_db)) -> DebateDetailRe
                 checks=list(p.get("checks") or []),
                 reason=p.get("reason"),
                 output=p.get("output"),
+                evidence_verdict=p.get("evidence_verdict"),
+                evidence_scope=p.get("evidence_scope"),
+                provenance=list(p.get("provenance") or []),
             )
 
         elif etype == "judge_decision":
@@ -376,6 +432,7 @@ def get_run_debate(run_id: str, db: Session = Depends(get_db)) -> DebateDetailRe
 
     return DebateDetailResponse(
         run=run_to_summary(run),
+        origin=classify_run_origin(run),
         context_label=context_label,
         conversation_title=conv_title,
         experiment_name=exp_name,
@@ -390,6 +447,7 @@ def get_run_debate(run_id: str, db: Session = Depends(get_db)) -> DebateDetailRe
         participants=participants_list,
         initial_proposal=initial_proposal,
         refinement_proposal=refinement_proposal,
+        simulation=simulation,
         rounds=ordered_rounds,
         verification=verification,
         judge_decision=judge_decision,
@@ -417,6 +475,7 @@ def get_run_replay(run_id: str, db: Session = Depends(get_db)) -> ReplayResponse
     events = [run_event_to_schema(r) for r in rows]
     return ReplayResponse(
         run=run_to_summary(run),
+        origin=classify_run_origin(run),
         conversation_title=context_label,
         total_events=len(events),
         events=events,

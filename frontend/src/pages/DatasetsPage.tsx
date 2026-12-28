@@ -261,13 +261,36 @@ export const DatasetsPage: React.FC<DatasetsPageProps> = ({ health }) => {
                         {ds.has_executable_tests ? (
                           <StatusBadge tone="green">Test Python Pass@1</StatusBadge>
                         ) : ds.has_ground_truth ? (
-                          <StatusBadge tone="amber">Solo keyword (euristico)</StatusBadge>
+                          <StatusBadge tone="amber">Solo corrispondenza lessicale</StatusBadge>
                         ) : (
                           <StatusBadge tone="neutral">Senza ground truth</StatusBadge>
+                        )}
+                        {ds.summary?.is_binary_difficulty_source && (
+                          <StatusBadge tone="blue">Difficoltà binaria (senza medium inventato)</StatusBadge>
                         )}
                       </div>
                       {ds.description && (
                         <p className="mt-1 text-[12.5px] text-[#69648B]">{ds.description}</p>
+                      )}
+                      {ds.summary && (
+                        <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px] text-[#5B567E]">
+                          <span>
+                            Difficoltà:{" "}
+                            {Object.entries(ds.summary.derived_difficulty_counts)
+                              .map(([k, v]) => `${k}=${v}`)
+                              .join(", ")}
+                          </span>
+                          <span>·</span>
+                          <span>
+                            Rischio:{" "}
+                            {Object.entries(ds.summary.risk_level_counts)
+                              .map(([k, v]) => `${k}=${v}`)
+                              .join(", ")}
+                          </span>
+                          {ds.summary.split_leakage_groups.length > 0 && (
+                            <StatusBadge tone="red">Leakage tra split rilevato</StatusBadge>
+                          )}
+                        </div>
                       )}
                       <p className="mt-1 text-[11.5px] text-[#847FA5]">
                         {ds.item_count} task · formato {ds.source_format.toUpperCase()} ·{" "}
@@ -339,10 +362,20 @@ export const DatasetsPage: React.FC<DatasetsPageProps> = ({ health }) => {
                         </span>
                       )}
                     </div>
-                    <div className="flex items-center gap-1.5">
-                      {item.test_code && <StatusBadge tone="green">Test pytest</StatusBadge>}
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {item.verifier_checks_code && <StatusBadge tone="blue">Check verificatore</StatusBadge>}
+                      {item.test_code && <StatusBadge tone="green">Test riservati</StatusBadge>}
+                      {item.original_difficulty_label && (
+                        <StatusBadge tone="neutral">Orig: {item.original_difficulty_label}</StatusBadge>
+                      )}
                       {item.difficulty_hint && (
-                        <StatusBadge tone="amber">Hint: {item.difficulty_hint}</StatusBadge>
+                        <StatusBadge tone="amber">Diff: {item.difficulty_hint}</StatusBadge>
+                      )}
+                      {item.risk_level && item.risk_level !== "unknown" && (
+                        <StatusBadge tone="red">Rischio: {item.risk_level}</StatusBadge>
+                      )}
+                      {item.split && item.split !== "unassigned" && (
+                        <StatusBadge tone="purple">Split: {item.split}</StatusBadge>
                       )}
                     </div>
                   </div>

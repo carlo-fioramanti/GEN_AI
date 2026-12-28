@@ -44,6 +44,7 @@ class Settings(BaseSettings):
     llm_model_research: str = Field(default="")
     llm_model_critic: str = Field(default="")
     llm_model_judge: str = Field(default="")
+    llm_model_simulator: str = Field(default="")
 
     # Listino prezzi configurabile (USD per 1M token) per Gemini, Claude, OpenRouter, Ollama (0.0), ecc.
     llm_price_input_per_1m: Optional[float] = Field(default=None, ge=0.0)
@@ -64,7 +65,7 @@ class Settings(BaseSettings):
     max_run_cost_usd: float = Field(default=1.0, ge=0.01, le=50.0)
     llm_call_timeout_seconds: int = Field(default=45, ge=5, le=180)
     max_dataset_upload_bytes: int = Field(default=1_048_576)
-    max_experiment_batch_items: int = Field(default=25)
+    max_experiment_batch_items: int = Field(default=50)
 
     # Verifica tecnica isolata (solo in workspace temporaneo copiato, mai sul repo sorgente)
     enable_sandbox_verification: bool = Field(default=False)
@@ -118,6 +119,7 @@ class Settings(BaseSettings):
             "reviewer_a": self.llm_model_research,
             "reviewer_b": self.llm_model_critic,
             "judge": self.llm_model_judge,
+            "simulator_agent": self.llm_model_simulator,
         }
         return (mapping.get(role) or self.llm_model).strip() or "gpt-4o-mini"
 
@@ -148,6 +150,7 @@ AGENT_DISPLAY_NAMES = {
     "reviewer_a": "Agente Research",
     "reviewer_b": "Agente Critic",
     "judge": "Agente Judge",
+    "simulator_agent": "Agente Simulatore",
     "difficulty_estimator": "Difficulty Estimator",
     "patch_analyzer": "Patch Analyzer",
     "router": "Router",

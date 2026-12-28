@@ -1,0 +1,169 @@
+{
+  "generated_at": "2026-12-28T16:17:43.412478+00:00",
+  "mode": "smoke-mock",
+  "excluded_from_scientific_results": true,
+  "git": {
+    "branch": "main",
+    "commit_sha": "9e5283a384c28fe3537f9ab5d6eb54a7229da072",
+    "short_sha": "9e5283a"
+  },
+  "provider": "mock",
+  "model": "gpt-4o-mini",
+  "enable_sandbox_verification": true,
+  "paired_protocol": true,
+  "random_seed": 42,
+  "router_mode": "rules",
+  "conditions": [
+    "A",
+    "B",
+    "C",
+    "D",
+    "E",
+    "D_oracle"
+  ],
+  "split_filter": "all",
+  "dataset": {
+    "id": "ds_60d5502960",
+    "name": "Pilot Dataset (dataset_binary_and_risk_sample.jsonl)",
+    "source_file": "dataset_binary_and_risk_sample.jsonl",
+    "distribution_summary": {
+      "total_items": 6,
+      "original_difficulty_counts": {
+        "easy": 3,
+        "hard": 2,
+        "missing": 1
+      },
+      "derived_difficulty_counts": {
+        "low": 3,
+        "high": 2,
+        "unknown": 1
+      },
+      "risk_level_counts": {
+        "low": 2,
+        "high": 2,
+        "medium": 1,
+        "unknown": 1
+      },
+      "admissibility_counts": {
+        "admissible": 5,
+        "unknown": 1
+      },
+      "split_counts": {
+        "dev": 3,
+        "eval": 3
+      },
+      "review_status_counts": {
+        "provisional": 5,
+        "unreviewed": 1
+      },
+      "provenance_counts": {
+        "derived_binary_mapping": 4,
+        "provisional_rubric": 1,
+        "unknown": 1
+      },
+      "missing_difficulty_count": 1,
+      "missing_risk_count": 1,
+      "duplicate_external_ids": [],
+      "duplicate_prompt_count": 0,
+      "split_leakage_groups": [],
+      "executable_test_count": 6,
+      "verifier_checks_count": 6,
+      "expected_answer_count": 0,
+      "expected_keywords_count": 6,
+      "is_binary_difficulty_source": true
+    }
+  },
+  "tasks": [
+    {
+      "external_id": "bin_dev_01",
+      "split": "dev",
+      "scenario_group": "repo_utils_strings",
+      "entry_point": "format_greeting",
+      "original_difficulty_label": "easy",
+      "derived_difficulty_hint": "low",
+      "risk_level": "low",
+      "admissibility_label": "admissible",
+      "label_provenance": "derived_binary_mapping",
+      "rubric_version": "p4-risk-rubric-v1",
+      "review_status": "provisional",
+      "has_public_verifier_checks": true,
+      "has_reserved_unit_tests": true
+    },
+    {
+      "external_id": "bin_dev_02",
+      "split": "dev",
+      "scenario_group": "repo_auth_permissions",
+      "entry_point": "can_access_admin",
+      "original_difficulty_label": "easy",
+      "derived_difficulty_hint": "low",
+      "risk_level": "high",
+      "admissibility_label": "admissible",
+      "label_provenance": "provisional_rubric",
+      "rubric_version": "p4-risk-rubric-v1",
+      "review_status": "provisional",
+      "has_public_verifier_checks": true,
+      "has_reserved_unit_tests": true
+    },
+    {
+      "external_id": "bin_dev_03",
+      "split": "dev",
+      "scenario_group": "repo_graph_routing",
+      "entry_point": "shortest_path_bfs",
+      "original_difficulty_label": "hard",
+      "derived_difficulty_hint": "high",
+      "risk_level": "medium",
+      "admissibility_label": "admissible",
+      "label_provenance": "derived_binary_mapping",
+      "rubric_version": "p4-risk-rubric-v1",
+      "review_status": "provisional",
+      "has_public_verifier_checks": true,
+      "has_reserved_unit_tests": true
+    },
+    {
+      "external_id": "bin_eval_01",
+      "split": "eval",
+      "scenario_group": "repo_text_validation",
+      "entry_point": "is_palindrome",
+      "original_difficulty_label": "easy",
+      "derived_difficulty_hint": "low",
+      "risk_level": "low",
+      "admissibility_label": "admissible",
+      "label_provenance": "derived_binary_mapping",
+      "rubric_version": "p4-risk-rubric-v1",
+      "review_status": "provisional",
+      "has_public_verifier_checks": true,
+      "has_reserved_unit_tests": true
+    },
+    {
+      "external_id": "bin_eval_02",
+      "split": "eval",
+      "scenario_group": "repo_token_security",
+      "entry_point": "validate_token",
+      "original_difficulty_label": "hard",
+      "derived_difficulty_hint": "high",
+      "risk_level": "high",
+      "admissibility_label": "admissible",
+      "label_provenance": "derived_binary_mapping",
+      "rubric_version": "p4-risk-rubric-v1",
+      "review_status": "provisional",
+      "has_public_verifier_checks": true,
+      "has_reserved_unit_tests": true
+    },
+    {
+      "external_id": "bin_eval_03",
+      "split": "eval",
+      "scenario_group": "repo_search_algorithms",
+      "entry_point": "binary_search",
+      "original_difficulty_label": null,
+      "derived_difficulty_hint": "unknown",
+      "risk_level": "unknown",
+      "admissibility_label": "unknown",
+      "label_provenance": "unknown",
+      "rubric_version": "p4-risk-rubric-v1",
+      "review_status": "unreviewed",
+      "has_public_verifier_checks": true,
+      "has_reserved_unit_tests": true
+    }
+  ],
+  "comparison_group_id": "cmp_dcdc7043bd"
+}

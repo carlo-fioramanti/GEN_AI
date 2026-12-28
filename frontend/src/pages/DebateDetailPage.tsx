@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import {
   ArrowLeft,
   BarChart2,
@@ -31,6 +31,7 @@ import type { DebateDetailResponse, HealthResponse } from "../types/api";
 import {
   formatDifficultyLabel,
   formatLatency,
+  formatOriginBadge,
   formatRunStatus,
   formatStrategyLabel,
   formatTime,
@@ -43,7 +44,9 @@ interface DebateDetailPageProps {
 
 export const DebateDetailPage: React.FC<DebateDetailPageProps> = ({ health }) => {
   const { runId } = useParams<{ runId: string }>();
+  const [searchParams] = useSearchParams();
   const navigate = useNavigate();
+  const fromExpId = searchParams.get("experimentId");
 
   const [detail, setDetail] = useState<DebateDetailResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -110,6 +113,15 @@ export const DebateDetailPage: React.FC<DebateDetailPageProps> = ({ health }) =>
     return () => unsub();
   }, [activeRunId, activeConversationId, isRunTerminal, loadDebate]);
 
+  // Polling isolato per run di esperimento attive (senza conversation_id)
+  useEffect(() => {
+    if (!activeRunId || activeConversationId || isRunTerminal) return;
+    const id = window.setInterval(() => {
+      void loadDebate();
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [activeRunId, activeConversationId, isRunTerminal, loadDebate]);
+
   const handleRequestRefinement = async () => {
     if (!detail) return;
     setError(null);
@@ -149,7 +161,13 @@ export const DebateDetailPage: React.FC<DebateDetailPageProps> = ({ health }) =>
 
   const totalRounds = Math.max(detail?.run.total_rounds || 0, detail?.rounds.length || 0);
   const isDirect = detail?.route_strategy === "direct";
-  const isFromExperiment = Boolean(detail?.run.experiment_id || !detail?.run.conversation_id);
+  const isSimulated = detail?.route_strategy === "simulate_judge";
+  const effectiveOrigin =
+    detail?.origin ||
+    detail?.run.origin ||
+    (detail?.run.experiment_id || !detail?.run.conversation_id ? "experiment" : "chat");
+  const isFromExperiment = effectiveOrigin === "experiment";
+  const originBadge = formatOriginBadge(effectiveOrigin);
 
   return (
     <AppShell
@@ -159,27 +177,36 @@ export const DebateDetailPage: React.FC<DebateDetailPageProps> = ({ health }) =>
       titleIcon={<MessageCircle className="h-6 w-6" />}
       headerBadges={
         detail && (
-          <StatusBadge
-            tone={isDirect ? "neutral" : runStatus.tone}
-            icon={<Zap className="h-3.5 w-3.5" />}
-          >
-            {isDirect
-              ? "Nessun dibattito"
-              : detail.run.status === "completed"
-              ? "Dibattito completato"
-              : detail.run.status === "cancelled"
-              ? "Interrotto"
-              : detail.run.status === "failed"
-              ? "Errore"
-              : "Dibattito attivo"}
-          </StatusBadge>
+          <div className="flex flex-wrap items-center gap-2">
+            <StatusBadge tone={originBadge.tone}>{originBadge.label}</StatusBadge>
+            <StatusBadge
+              tone={isDirect ? "neutral" : runStatus.tone}
+              icon={<Zap className="h-3.5 w-3.5" />}
+            >
+              {isDirect
+                ? "Nessun dibattito"
+                : isSimulated
+                ? "Simulazione conseguenze (E)"
+                : detail.run.status === "completed"
+                ? "Dibattito completato"
+                : detail.run.status === "cancelled"
+                ? "Interrotto"
+                : detail.run.status === "failed"
+                ? "Errore"
+                : "Dibattito attivo"}
+            </StatusBadge>
+          </div>
         )
       }
       headerActions={
         detail && (
           <div className="flex items-center gap-2">
             <Link
-              to={`/replay/${detail.run.id}`}
+              to={`/replay/${detail.run.id}${
+                isFromExperiment && (fromExpId || detail.run.experiment_id)
+                  ? `?from=experiments&experimentId=${fromExpId || detail.run.experiment_id}`
+                  : ""
+              }`}
               className="inline-flex items-center gap-1.5 rounded-xl border border-[#E4DFF8] bg-white px-3 py-1.5 text-[12.5px] font-semibold text-[#5535CC] hover:bg-[#F5F1FF] transition"
             >
               <PlayCircle className="h-4 w-4" />
@@ -187,13 +214,14 @@ export const DebateDetailPage: React.FC<DebateDetailPageProps> = ({ health }) =>
             </Link>
             <button
               type="button"
-              onClick={() =>
-                navigate(
-                  detail.run.conversation_id
-                    ? `/chat/${detail.run.conversation_id}`
-                    : "/experiments"
-                )
-              }
+              onClick={() => {
+                if (isFromExperiment) {
+                  const targetExp = fromExpId || detail.run.experiment_id;
+                  navigate(targetExp ? `/experiments/${targetExp}` : "/experiments");
+                } else {
+                  navigate(detail.run.conversation_id ? `/chat/${detail.run.conversation_id}` : "/chat");
+                }
+              }}
               className="inline-flex items-center gap-1.5 rounded-xl bg-[#EFEAFF] px-3 py-1.5 text-[12.5px] font-semibold text-[#5837D4] hover:bg-[#E4DCFF] transition"
             >
               <ArrowLeft className="h-4 w-4" />
@@ -241,7 +269,7 @@ export const DebateDetailPage: React.FC<DebateDetailPageProps> = ({ health }) =>
                           {detail.run.predicted_correctness ? "PASS" : "FAIL"} ·{" "}
                           {detail.run.evaluation_method === "unit_tests"
                             ? "Test unitari (Pass@1)"
-                            : "Euristico"}
+                            : "Corrispondenza lessicale"}
                         </StatusBadge>
                       )}
                     </div>
@@ -301,6 +329,29 @@ export const DebateDetailPage: React.FC<DebateDetailPageProps> = ({ health }) =>
                       <SafeMarkdown content={detail.initial_proposal.text} />
                     </div>
                   </div>
+                </section>
+              )}
+
+              {/* BLOCCO 2E — Simulazione conseguenze senza dibattito (Condizione E) */}
+              {detail.simulation && (
+                <section
+                  data-testid="simulation-block"
+                  className="rounded-2xl border border-[#D4D8FE] bg-[#F6F7FF] p-4 shadow-card space-y-2.5"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="text-[14px] font-bold text-[#272262]">
+                      Simulazione delle conseguenze (Condizione E — senza dibattito né esecuzione)
+                    </h3>
+                    <StatusBadge tone="purple">Rischio: {detail.simulation.risk_assessment}</StatusBadge>
+                  </div>
+                  <p className="text-[13.5px] text-[#2F2B4F]">{detail.simulation.public_message}</p>
+                  {detail.simulation.potential_failures.length > 0 && (
+                    <ul className="list-disc pl-5 text-[12.5px] text-[#4C476D] space-y-1">
+                      {detail.simulation.potential_failures.map((f, idx) => (
+                        <li key={idx}>{f}</li>
+                      ))}
+                    </ul>
+                  )}
                 </section>
               )}
 

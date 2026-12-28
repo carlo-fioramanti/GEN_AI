@@ -1,0 +1,38 @@
+{
+  "pilot_name": "P4_Adaptive_Debate_Verify_Pilot_30_v1",
+  "description": "Configurazione riproducibile di default per il pilot sperimentale reale P4 su 30 task distinti (10 low / 10 medium / 10 high risk, 1 replica iniziale).",
+  "n_distinct_tasks": 30,
+  "max_items": 30,
+  "replicates": 1,
+  "risk_composition": {
+    "low": 10,
+    "medium": 10,
+    "high": 10
+  },
+  "split_filter": "eval",
+  "conditions": ["A", "B", "C", "D", "E"],
+  "include_oracle_control": true,
+  "router_mode": "llm",
+  "paired_protocol": true,
+  "random_seed": 42,
+  "debate_rounds": 2,
+  "max_refinement_cycles": 0,
+  "enable_sandbox": true,
+  "model": "gpt-4o-mini",
+  "role_models": {
+    "coding_agent": "gpt-4o-mini",
+    "difficulty_estimator": "gpt-4o-mini",
+    "reviewer_a": "gpt-4o-mini",
+    "reviewer_b": "gpt-4o-mini",
+    "simulator_agent": "gpt-4o-mini",
+    "judge": "gpt-4o-mini"
+  },
+  "max_budget_usd": 2.0,
+  "non_inferiority_margin_pp": null,
+  "non_inferiority_note": "Nessun margine di perdita qualitativa e' stato ancora concordato formalmente: in assenza di accordo preventivo, riportare stime esplorative con IC 95% bootstrap a cluster sugli scenari.",
+  "stop_criteria": {
+    "max_operational_failure_rate_pct": 15.0,
+    "max_budget_usd": 2.0,
+    "stop_on_secret_leak_or_sandbox_violation": true
+  }
+}

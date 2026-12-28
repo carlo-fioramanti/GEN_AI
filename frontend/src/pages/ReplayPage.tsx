@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import {
+  ArrowLeft,
   ExternalLink,
   Pause,
   Play,
@@ -17,11 +18,19 @@ import { StatusBadge } from "../components/common/StatusBadge";
 import { AppShell } from "../components/layout/AppShell";
 import type {
   HealthResponse,
+  MetricsSourceFilter,
   PatchArtifactOut,
+  ProviderModeFilter,
   ReplayResponse,
   RunSummaryOut,
 } from "../types/api";
-import { formatDateTime, formatRunStatus, formatStrategyLabel, formatTime } from "../utils/format";
+import {
+  formatDateTime,
+  formatOriginBadge,
+  formatRunStatus,
+  formatStrategyLabel,
+  formatTime,
+} from "../utils/format";
 
 interface ReplayPageProps {
   health: HealthResponse | null;
@@ -29,8 +38,14 @@ interface ReplayPageProps {
 
 export const ReplayPage: React.FC<ReplayPageProps> = ({ health }) => {
   const { runId: routeRunId } = useParams<{ runId?: string }>();
+  const [searchParams] = useSearchParams();
   const navigate = useNavigate();
 
+  const fromParam = searchParams.get("from");
+  const fromExpId = searchParams.get("experimentId");
+
+  const [sourceFilter, setSourceFilter] = useState<MetricsSourceFilter>("all");
+  const [providerFilter, setProviderFilter] = useState<ProviderModeFilter>("all");
   const [runs, setRuns] = useState<RunSummaryOut[]>([]);
   const [replay, setReplay] = useState<ReplayResponse | null>(null);
   const [step, setStep] = useState(0);
@@ -47,7 +62,6 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({ health }) => {
     setPlaying(false);
     try {
       const data = await api.getRunReplay(rid);
-      // Filtra i micro-delta nella vista step per rendere il replay scorrevole e comprensibile
       const significant = data.events.filter((e) => e.type !== "agent_message_delta");
       setReplay({ ...data, events: significant, total_events: significant.length });
       setStep(significant.length);
@@ -59,22 +73,32 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({ health }) => {
   }, []);
 
   useEffect(() => {
+    let active = true;
     (async () => {
       try {
-        const list = await api.listRuns(40);
+        const list = await api.listRuns(60, {
+          source: sourceFilter,
+          provider_mode: providerFilter,
+        });
+        if (!active) return;
         setRuns(list);
         const target = routeRunId || list[0]?.id;
         if (target) {
           await loadRunReplay(target);
         } else {
+          setReplay(null);
           setLoading(false);
         }
       } catch (err) {
+        if (!active) return;
         setError(err instanceof Error ? err.message : "Errore caricamento elenco run.");
         setLoading(false);
       }
     })();
-  }, [routeRunId, loadRunReplay]);
+    return () => {
+      active = false;
+    };
+  }, [routeRunId, sourceFilter, providerFilter, loadRunReplay]);
 
   useEffect(() => {
     if (!playing || !replay) return;
@@ -102,46 +126,115 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({ health }) => {
     }
   };
 
+  const replayOrigin = replay?.origin || replay?.run.origin || (replay?.run.experiment_id ? "experiment" : "chat");
+  const originBadge = formatOriginBadge(replayOrigin);
+
+  const returnTarget = (() => {
+    if (fromParam === "experiments" || replayOrigin === "experiment") {
+      const targetExp = fromExpId || replay?.run.experiment_id;
+      return {
+        to: targetExp ? `/experiments/${targetExp}` : "/experiments",
+        label: "Torna a Esperimenti",
+      };
+    }
+    if (replay?.run.conversation_id) {
+      return {
+        to: `/chat/${replay.run.conversation_id}`,
+        label: "Torna alla chat",
+      };
+    }
+    return { to: "/chat", label: "Torna alla chat" };
+  })();
+
   return (
     <AppShell
       health={health}
       title="Replay storico"
-      subtitle="Riproduci passo dopo passo gli eventi persistiti senza rieseguire chiamate ai modelli LLM."
+      subtitle="Riproduci passo dopo passo gli eventi persistiti distinguendo origine (Chat vs Esperimenti) e provider (Reale vs Mock)."
       titleIcon={<PlayCircle className="h-6 w-6" />}
+      headerActions={
+        replay && (
+          <button
+            type="button"
+            onClick={() => navigate(returnTarget.to)}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-[#EFEAFF] px-3 py-1.5 text-[12.5px] font-semibold text-[#5837D4] hover:bg-[#E4DCFF] transition"
+          >
+            <ArrowLeft className="h-4 w-4" />
+            {returnTarget.label}
+          </button>
+        )
+      }
     >
       <div className="mx-auto max-w-[1400px] space-y-5 p-4 sm:p-6 lg:p-7">
         {error && <ErrorNotice message={error} />}
 
-        {/* Selettore run + controlli player */}
+        {/* Selettore run + filtri origine/provider + controlli player */}
         <section className="rounded-2xl border border-[#EAE5FA] bg-white p-4 sm:p-5 shadow-card space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <label className="flex flex-wrap items-center gap-2 text-[13px]">
-              <span className="font-semibold text-[#4A456B]">Seleziona run:</span>
+            <div className="flex flex-wrap items-center gap-2.5 text-[13px]">
               <select
-                aria-label="Seleziona run per replay"
-                value={replay?.run.id || ""}
-                onChange={(e) => {
-                  const nextId = e.target.value;
-                  if (nextId) navigate(`/replay/${nextId}`);
-                }}
-                className="rounded-xl border border-[#E4DFF8] bg-[#FAF9FF] px-3 py-1.5 font-medium text-[#171630] max-w-[380px] focus:border-[#6D4BE8] focus:outline-none"
+                aria-label="Filtra replay per origine"
+                value={sourceFilter}
+                onChange={(e) => setSourceFilter(e.target.value as MetricsSourceFilter)}
+                className="rounded-xl border border-[#E4DFF8] bg-[#FAF9FF] px-3 py-1.5 font-semibold text-[#171630] focus:border-[#6D4BE8] focus:outline-none"
               >
-                {runs.map((r) => (
-                  <option key={r.id} value={r.id}>
-                    {formatDateTime(r.started_at)} · {r.task_prompt.slice(0, 52)} (
-                    {formatStrategyLabel(r.selected_strategy).shortLabel})
-                  </option>
-                ))}
+                <option value="all">Origine: Tutte</option>
+                <option value="experiments">Solo Esperimenti</option>
+                <option value="chat">Solo Chat manuale</option>
+                <option value="ambiguous">Solo Origine ambigua</option>
               </select>
-            </label>
+
+              <select
+                aria-label="Filtra replay per provider"
+                value={providerFilter}
+                onChange={(e) => setProviderFilter(e.target.value as ProviderModeFilter)}
+                className="rounded-xl border border-[#E4DFF8] bg-[#FAF9FF] px-3 py-1.5 font-semibold text-[#171630] focus:border-[#6D4BE8] focus:outline-none"
+              >
+                <option value="all">Provider: Tutti</option>
+                <option value="real">Solo reali</option>
+                <option value="mock">Solo mock</option>
+              </select>
+
+              <label className="flex flex-wrap items-center gap-2">
+                <span className="font-semibold text-[#4A456B]">Run:</span>
+                <select
+                  aria-label="Seleziona run per replay"
+                  value={replay?.run.id || ""}
+                  onChange={(e) => {
+                    const nextId = e.target.value;
+                    if (nextId) navigate(`/replay/${nextId}`);
+                  }}
+                  className="rounded-xl border border-[#E4DFF8] bg-[#FAF9FF] px-3 py-1.5 font-medium text-[#171630] max-w-[360px] focus:border-[#6D4BE8] focus:outline-none"
+                >
+                  {runs.map((r) => {
+                    const tag = r.origin === "experiment" ? "[EXP]" : r.origin === "ambiguous" ? "[AMB]" : "[CHAT]";
+                    const provTag = r.is_demo_provider ? "mock" : r.provider;
+                    return (
+                      <option key={r.id} value={r.id}>
+                        {tag} ({provTag}) · {formatDateTime(r.started_at)} · {(r.task_prompt || "(senza prompt)").slice(0, 44)} (
+                        {formatStrategyLabel(r.selected_strategy).shortLabel})
+                      </option>
+                    );
+                  })}
+                </select>
+              </label>
+            </div>
 
             {replay && (
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <StatusBadge tone={originBadge.tone}>{originBadge.label}</StatusBadge>
+                <StatusBadge tone={replay.run.is_demo_provider ? "amber" : "green"}>
+                  {replay.run.is_demo_provider ? "Mock" : replay.run.provider}
+                </StatusBadge>
                 <StatusBadge tone={formatRunStatus(replay.run.status).tone}>
                   {formatRunStatus(replay.run.status).label}
                 </StatusBadge>
                 <Link
-                  to={`/debates/${replay.run.id}`}
+                  to={`/debates/${replay.run.id}${
+                    replayOrigin === "experiment" && replay.run.experiment_id
+                      ? `?from=experiments&experimentId=${replay.run.experiment_id}`
+                      : ""
+                  }`}
                   className="inline-flex items-center gap-1 rounded-xl border border-[#DCD2FD] bg-[#F5F1FF] px-3 py-1.5 text-[12px] font-semibold text-[#5837D4] hover:bg-[#EAE3FF]"
                 >
                   Apri dibattito
@@ -244,18 +337,25 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({ health }) => {
         ) : !replay ? (
           <div className="rounded-2xl border border-dashed border-[#E4DFF8] bg-white p-8 text-center">
             <p className="text-[15px] font-semibold text-[#1E1B3A]">
-              Nessuna run salvata da riprodurre
+              Nessuna run salvata nel filtro corrente
             </p>
             <p className="mt-1 text-[13px] text-[#757098]">
-              Invia almeno un messaggio nella Chat multi-agente o esegui un esperimento per attivare
-              il Replay storico.
+              Invia un messaggio in Chat o lancia un batch in Esperimenti per ispezionare il Replay.
             </p>
-            <Link
-              to="/chat"
-              className="mt-4 inline-flex rounded-xl bg-[#6D4BE8] px-4 py-2 text-[13px] font-semibold text-white hover:bg-[#5938D4]"
-            >
-              Vai alla Chat
-            </Link>
+            <div className="mt-4 flex justify-center gap-2">
+              <Link
+                to="/chat"
+                className="inline-flex rounded-xl bg-[#6D4BE8] px-4 py-2 text-[13px] font-semibold text-white hover:bg-[#5938D4]"
+              >
+                Vai alla Chat
+              </Link>
+              <Link
+                to="/experiments"
+                className="inline-flex rounded-xl border border-[#DCD2FD] bg-[#F5F1FF] px-4 py-2 text-[13px] font-semibold text-[#5837D4] hover:bg-[#EAE3FF]"
+              >
+                Vai a Esperimenti
+              </Link>
+            </div>
           </div>
         ) : (
           <div className="grid gap-6 xl:grid-cols-[1fr_320px] items-start">

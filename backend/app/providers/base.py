@@ -81,6 +81,19 @@ class JudgeResult:
 
 
 @dataclass
+class SimulationResult:
+    """Output della Condizione E (P4): simulazione delle conseguenze senza dibattito né esecuzione."""
+
+    predicted_consequences: List[str] = field(default_factory=list)
+    risk_assessment: str = "medium"  # low|medium|high
+    potential_failures: List[str] = field(default_factory=list)
+    recommended_decision: str = "uncertain"  # approved|changes_requested|uncertain
+    public_message: str = ""
+    usage: UsageStats = field(default_factory=UsageStats)
+    is_demo: bool = False
+
+
+@dataclass
 class StreamChunk:
     delta: str
     done: bool = False
@@ -151,6 +164,17 @@ class LLMProvider(ABC):
         on_delta=None,
     ) -> tuple[str, UsageStats]:
         """Sintetizza la risposta finale coerente con il verdetto del Judge."""
+
+    @abstractmethod
+    async def simulate_consequences(
+        self,
+        prompt: str,
+        coding_proposal: str,
+        patch_diff: Optional[str],
+        repo_context: Optional[RepoContext],
+        on_delta=None,
+    ) -> SimulationResult:
+        """Condizione E (P4): predice conseguenze e possibili fallimenti senza dibattito né esecuzione."""
 
     @abstractmethod
     async def refine_coding_proposal(

@@ -134,6 +134,16 @@ export const ChatPage: React.FC<ChatPageProps> = ({ health }) => {
     }
   }, [conversation?.id, conversation?.default_debate_mode]);
 
+  // Mantiene sincronizzati conteggi e stato della sola conversazione manuale corrente nello storico Chat
+  useEffect(() => {
+    if (!conversation) return;
+    setConversations((prev) => {
+      const exists = prev.some((c) => c.id === conversation.id);
+      if (!exists) return [conversation, ...prev];
+      return prev.map((c) => (c.id === conversation.id ? conversation : c));
+    });
+  }, [conversation]);
+
   useEffect(() => {
     const pid = conversation?.project_id;
     if (!pid) {

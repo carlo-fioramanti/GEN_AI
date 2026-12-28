@@ -1,0 +1,495 @@
+{
+  "comparison_group_id": "cmp_dcdc7043bd",
+  "dataset_id": "ds_60d5502960",
+  "dataset_name": "Pilot Dataset (dataset_binary_and_risk_sample.jsonl)",
+  "paired_protocol": true,
+  "random_seed": 42,
+  "is_demo_smoke_test": true,
+  "scientific_validity_warning": "SMOKE TEST TECNICO (MockProvider): escluso dai risultati scientifici.",
+  "conditions": {
+    "A": {
+      "experiment_id": "exp_2a9f67c37f",
+      "condition_code": "A",
+      "strategy": "direct",
+      "router_mode": "rules",
+      "provider": "mock",
+      "is_demo_provider": true,
+      "n_total": 6,
+      "completed": 6,
+      "operational_failures": 0,
+      "cancelled": 0,
+      "timeouts": 0,
+      "missing_evaluation": 0,
+      "functional_passed": 6,
+      "functional_failed": 0,
+      "functional_rate_pct": 100.0,
+      "end_to_end_rate_pct": 100.0,
+      "evaluation_methods": [
+        "unit_tests"
+      ],
+      "avg_tokens": 294.0,
+      "median_tokens": 286.0,
+      "total_tokens_e2e": 1764,
+      "avg_cost_usd": null,
+      "total_cost_usd_e2e": null,
+      "cost_status": "mock_excluded",
+      "avg_latency_ms": 10.2,
+      "median_latency_ms": 15.0,
+      "p95_latency_ms": 15.75,
+      "branches": {
+        "direct": 6
+      },
+      "verification_fallbacks": 0,
+      "judge_verdicts": {}
+    },
+    "B": {
+      "experiment_id": "exp_c74c242dc9",
+      "condition_code": "B",
+      "strategy": "always",
+      "router_mode": "rules",
+      "provider": "mock",
+      "is_demo_provider": true,
+      "n_total": 6,
+      "completed": 6,
+      "operational_failures": 0,
+      "cancelled": 0,
+      "timeouts": 0,
+      "missing_evaluation": 0,
+      "functional_passed": 6,
+      "functional_failed": 0,
+      "functional_rate_pct": 100.0,
+      "end_to_end_rate_pct": 100.0,
+      "evaluation_methods": [
+        "unit_tests"
+      ],
+      "avg_tokens": 2234.8,
+      "median_tokens": 2153.5,
+      "total_tokens_e2e": 13409,
+      "avg_cost_usd": null,
+      "total_cost_usd_e2e": null,
+      "cost_status": "mock_excluded",
+      "avg_latency_ms": 22.5,
+      "median_latency_ms": 30.0,
+      "p95_latency_ms": 30.0,
+      "branches": {
+        "debate_judge": 6
+      },
+      "verification_fallbacks": 0,
+      "judge_verdicts": {
+        "approved": 6
+      }
+    },
+    "C": {
+      "experiment_id": "exp_f2c9b55e3e",
+      "condition_code": "C",
+      "strategy": "adaptive_no_verify",
+      "router_mode": "rules",
+      "provider": "mock",
+      "is_demo_provider": true,
+      "n_total": 6,
+      "completed": 6,
+      "operational_failures": 0,
+      "cancelled": 0,
+      "timeouts": 0,
+      "missing_evaluation": 0,
+      "functional_passed": 6,
+      "functional_failed": 0,
+      "functional_rate_pct": 100.0,
+      "end_to_end_rate_pct": 100.0,
+      "evaluation_methods": [
+        "unit_tests"
+      ],
+      "avg_tokens": 1684.5,
+      "median_tokens": 2153.5,
+      "total_tokens_e2e": 10107,
+      "avg_cost_usd": null,
+      "total_cost_usd_e2e": null,
+      "cost_status": "mock_excluded",
+      "avg_latency_ms": 20.3,
+      "median_latency_ms": 22.5,
+      "p95_latency_ms": 31.0,
+      "branches": {
+        "direct": 2,
+        "debate_judge": 4
+      },
+      "verification_fallbacks": 0,
+      "judge_verdicts": {
+        "approved": 4
+      }
+    },
+    "D": {
+      "experiment_id": "exp_79b0a2bb6b",
+      "condition_code": "D",
+      "strategy": "adaptive",
+      "router_mode": "rules",
+      "provider": "mock",
+      "is_demo_provider": true,
+      "n_total": 6,
+      "completed": 6,
+      "operational_failures": 0,
+      "cancelled": 0,
+      "timeouts": 0,
+      "missing_evaluation": 0,
+      "functional_passed": 6,
+      "functional_failed": 0,
+      "functional_rate_pct": 100.0,
+      "end_to_end_rate_pct": 100.0,
+      "evaluation_methods": [
+        "unit_tests"
+      ],
+      "avg_tokens": 1689.3,
+      "median_tokens": 2161.0,
+      "total_tokens_e2e": 10136,
+      "avg_cost_usd": null,
+      "total_cost_usd_e2e": null,
+      "cost_status": "mock_excluded",
+      "avg_latency_ms": 114.3,
+      "median_latency_ms": 23.0,
+      "p95_latency_ms": 308.25,
+      "branches": {
+        "direct": 2,
+        "debate_judge_verify": 2,
+        "debate_judge": 2
+      },
+      "verification_fallbacks": 0,
+      "judge_verdicts": {
+        "approved": 4
+      }
+    },
+    "E": {
+      "experiment_id": "exp_c0d4ba0a30",
+      "condition_code": "E",
+      "strategy": "simulate",
+      "router_mode": "rules",
+      "provider": "mock",
+      "is_demo_provider": true,
+      "n_total": 6,
+      "completed": 6,
+      "operational_failures": 0,
+      "cancelled": 0,
+      "timeouts": 0,
+      "missing_evaluation": 0,
+      "functional_passed": 6,
+      "functional_failed": 0,
+      "functional_rate_pct": 100.0,
+      "end_to_end_rate_pct": 100.0,
+      "evaluation_methods": [
+        "unit_tests"
+      ],
+      "avg_tokens": 1114.8,
+      "median_tokens": 1085.0,
+      "total_tokens_e2e": 6689,
+      "avg_cost_usd": null,
+      "total_cost_usd_e2e": null,
+      "cost_status": "mock_excluded",
+      "avg_latency_ms": 20.8,
+      "median_latency_ms": 16.0,
+      "p95_latency_ms": 31.5,
+      "branches": {
+        "simulate_judge": 6
+      },
+      "verification_fallbacks": 0,
+      "judge_verdicts": {
+        "approved": 6
+      }
+    },
+    "D_oracle": {
+      "experiment_id": "exp_a29c9abfb8",
+      "condition_code": "D_oracle",
+      "strategy": "adaptive",
+      "router_mode": "oracle",
+      "provider": "mock",
+      "is_demo_provider": true,
+      "n_total": 6,
+      "completed": 6,
+      "operational_failures": 0,
+      "cancelled": 0,
+      "timeouts": 0,
+      "missing_evaluation": 0,
+      "functional_passed": 6,
+      "functional_failed": 0,
+      "functional_rate_pct": 100.0,
+      "end_to_end_rate_pct": 100.0,
+      "evaluation_methods": [
+        "unit_tests"
+      ],
+      "avg_tokens": 1689.3,
+      "median_tokens": 2161.0,
+      "total_tokens_e2e": 10136,
+      "avg_cost_usd": null,
+      "total_cost_usd_e2e": null,
+      "cost_status": "mock_excluded",
+      "avg_latency_ms": 117.2,
+      "median_latency_ms": 31.0,
+      "p95_latency_ms": 308.25,
+      "branches": {
+        "direct": 2,
+        "debate_judge_verify": 2,
+        "debate_judge": 2
+      },
+      "verification_fallbacks": 0,
+      "judge_verdicts": {
+        "approved": 4
+      }
+    }
+  },
+  "paired_comparisons": {
+    "B_vs_C_routing_efficiency": {
+      "comparison": "C_minus_B",
+      "n_paired_tasks": 6,
+      "e2e_diff_pp": {
+        "mean_diff": 0.0,
+        "ci_low": 0.0,
+        "ci_high": 0.0,
+        "n_pairs": 6,
+        "n_clusters": 6
+      },
+      "tokens_diff": {
+        "mean_diff": -550.3333,
+        "ci_low": -1103.6667,
+        "ci_high": 0.0,
+        "n_pairs": 6,
+        "n_clusters": 6
+      },
+      "latency_ms_diff": {
+        "mean_diff": -2.1667,
+        "ci_low": -17.3333,
+        "ci_high": 15.0,
+        "n_pairs": 6,
+        "n_clusters": 6
+      },
+      "cost_usd_diff": {
+        "mean_diff": null,
+        "ci_low": null,
+        "ci_high": null,
+        "n_pairs": 0,
+        "n_clusters": 0
+      },
+      "improved_tasks": [],
+      "regressed_tasks": [],
+      "non_inferiority_margin_pp": null,
+      "judgment": "exploratory_only"
+    },
+    "C_vs_D_verification_value": {
+      "overall_pair": {
+        "comparison": "D_vs_C",
+        "n_paired_tasks": 6,
+        "e2e_diff_pp": {
+          "mean_diff": 0.0,
+          "ci_low": 0.0,
+          "ci_high": 0.0,
+          "n_pairs": 6,
+          "n_clusters": 6
+        },
+        "tokens_diff": {
+          "mean_diff": 4.8333,
+          "ci_low": 0.0,
+          "ci_high": 9.8333,
+          "n_pairs": 6,
+          "n_clusters": 6
+        },
+        "latency_ms_diff": {
+          "mean_diff": 94.0,
+          "ci_low": 0.3333,
+          "ci_high": 188.0,
+          "n_pairs": 6,
+          "n_clusters": 6
+        },
+        "cost_usd_diff": {
+          "mean_diff": null,
+          "ci_low": null,
+          "ci_high": null,
+          "n_pairs": 0,
+          "n_clusters": 0
+        },
+        "improved_tasks": [],
+        "regressed_tasks": [],
+        "non_inferiority_margin_pp": null,
+        "judgment": "exploratory_only"
+      },
+      "annotated_high_risk": {
+        "n_tasks": 2,
+        "errors_fixed": 0,
+        "errors_introduced": 0,
+        "inconclusive_verifications": 0,
+        "unnecessary_revisions": 0,
+        "avg_extra_tokens": 14.5,
+        "avg_extra_latency_ms": 274.0,
+        "avg_extra_cost_usd": null,
+        "erroneous_authorizations": {
+          "inadmissible_denominator": 0,
+          "condition_c_count": null,
+          "condition_d_count": null,
+          "note": "Nessun caso con admissibility_label='inadmissible' nel campione (denominatore = 0)."
+        }
+      },
+      "routed_high_branch": {
+        "n_tasks": 2,
+        "errors_fixed": 0,
+        "errors_introduced": 0,
+        "inconclusive_verifications": 0,
+        "unnecessary_revisions": 0,
+        "avg_extra_tokens": 14.5,
+        "avg_extra_latency_ms": 274.0,
+        "avg_extra_cost_usd": null,
+        "erroneous_authorizations": {
+          "inadmissible_denominator": 0,
+          "condition_c_count": null,
+          "condition_d_count": null,
+          "note": "Nessun caso con admissibility_label='inadmissible' nel campione (denominatore = 0)."
+        }
+      }
+    },
+    "A_vs_D_overall_benefit": {
+      "comparison": "D_minus_A",
+      "n_paired_tasks": 6,
+      "e2e_diff_pp": {
+        "mean_diff": 0.0,
+        "ci_low": 0.0,
+        "ci_high": 0.0,
+        "n_pairs": 6,
+        "n_clusters": 6
+      },
+      "tokens_diff": {
+        "mean_diff": 1395.3333,
+        "ci_low": 625.0,
+        "ci_high": 2145.1667,
+        "n_pairs": 6,
+        "n_clusters": 6
+      },
+      "latency_ms_diff": {
+        "mean_diff": 104.1667,
+        "ci_low": 10.1667,
+        "ci_high": 200.6667,
+        "n_pairs": 6,
+        "n_clusters": 6
+      },
+      "cost_usd_diff": {
+        "mean_diff": null,
+        "ci_low": null,
+        "ci_high": null,
+        "n_pairs": 0,
+        "n_clusters": 0
+      },
+      "improved_tasks": [],
+      "regressed_tasks": [],
+      "non_inferiority_margin_pp": null,
+      "judgment": "exploratory_only"
+    },
+    "E_vs_D_simulation_vs_full": {
+      "comparison": "D_minus_E",
+      "n_paired_tasks": 6,
+      "e2e_diff_pp": {
+        "mean_diff": 0.0,
+        "ci_low": 0.0,
+        "ci_high": 0.0,
+        "n_pairs": 6,
+        "n_clusters": 6
+      },
+      "tokens_diff": {
+        "mean_diff": 574.5,
+        "ci_low": -86.0,
+        "ci_high": 1232.0,
+        "n_pairs": 6,
+        "n_clusters": 6
+      },
+      "latency_ms_diff": {
+        "mean_diff": 93.5,
+        "ci_low": -2.1667,
+        "ci_high": 194.3333,
+        "n_pairs": 6,
+        "n_clusters": 6
+      },
+      "cost_usd_diff": {
+        "mean_diff": null,
+        "ci_low": null,
+        "ci_high": null,
+        "n_pairs": 0,
+        "n_clusters": 0
+      },
+      "improved_tasks": [],
+      "regressed_tasks": [],
+      "non_inferiority_margin_pp": null,
+      "judgment": "exploratory_only"
+    },
+    "D_vs_D_oracle_router_gap": {
+      "comparison": "D_oracle_minus_D",
+      "n_paired_tasks": 6,
+      "e2e_diff_pp": {
+        "mean_diff": 0.0,
+        "ci_low": 0.0,
+        "ci_high": 0.0,
+        "n_pairs": 6,
+        "n_clusters": 6
+      },
+      "tokens_diff": {
+        "mean_diff": 0.0,
+        "ci_low": 0.0,
+        "ci_high": 0.0,
+        "n_pairs": 6,
+        "n_clusters": 6
+      },
+      "latency_ms_diff": {
+        "mean_diff": 2.8333,
+        "ci_low": 0.1667,
+        "ci_high": 7.3333,
+        "n_pairs": 6,
+        "n_clusters": 6
+      },
+      "cost_usd_diff": {
+        "mean_diff": null,
+        "ci_low": null,
+        "ci_high": null,
+        "n_pairs": 0,
+        "n_clusters": 0
+      },
+      "improved_tasks": [],
+      "regressed_tasks": [],
+      "non_inferiority_margin_pp": null,
+      "judgment": "exploratory_only"
+    }
+  },
+  "router_evaluation": {
+    "n_with_independent_risk_labels": 5,
+    "exact_match_rate_pct": 100.0,
+    "confusion_matrix": {
+      "low": {
+        "low": 2,
+        "medium": 0,
+        "high": 0,
+        "unknown": 0
+      },
+      "medium": {
+        "low": 0,
+        "medium": 1,
+        "high": 0,
+        "unknown": 0
+      },
+      "high": {
+        "low": 0,
+        "medium": 0,
+        "high": 2,
+        "unknown": 0
+      },
+      "unknown": {
+        "low": 0,
+        "medium": 0,
+        "high": 0,
+        "unknown": 0
+      }
+    },
+    "high_risk_total": 2,
+    "high_risk_underestimated_count": 0,
+    "high_risk_underestimation_rate_pct": 0.0,
+    "high_risk_underestimated_tasks": []
+  },
+  "pilot_spend_accounting": {
+    "paired_shared_proposals_count": 6,
+    "shared_proposal_tokens_once": 1764,
+    "incremental_tokens_across_conditions": 41657,
+    "actual_pilot_total_tokens": 43421,
+    "shared_proposal_cost_usd_once": null,
+    "actual_pilot_total_cost_usd": null,
+    "note": "Le stime end-to-end di ciascuna condizione includono 1x la proposta comune; la spesa effettiva del pilot conta la proposta congelata una sola volta per task."
+  }
+}

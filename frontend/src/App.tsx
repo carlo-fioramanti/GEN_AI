@@ -20,6 +20,7 @@ export const AppRoutes: React.FC<{ health: HealthResponse | null }> = ({ health 
       <Route path="/chat/:conversationId" element={<ChatPage health={health} />} />
       <Route path="/debates/:runId" element={<DebateDetailPage health={health} />} />
       <Route path="/experiments" element={<ExperimentsPage health={health} />} />
+      <Route path="/experiments/:experimentId" element={<ExperimentsPage health={health} />} />
       <Route path="/datasets" element={<DatasetsPage health={health} />} />
       <Route path="/metrics" element={<MetricsDashboardPage health={health} />} />
       <Route path="/replay" element={<ReplayPage health={health} />} />

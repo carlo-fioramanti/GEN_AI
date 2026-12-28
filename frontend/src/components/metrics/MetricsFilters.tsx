@@ -1,16 +1,26 @@
 import React from "react";
-import { Calendar, Code2, Database, RefreshCw } from "lucide-react";
-import type { DatasetOut, MetricsSourceFilter } from "../../types/api";
+import { Calendar, Code2, Cpu, Database, GitCompare, RefreshCw } from "lucide-react";
+import type {
+  DatasetOut,
+  ExperimentComparisonOut,
+  MetricsSourceFilter,
+  ProviderModeFilter,
+} from "../../types/api";
 
 interface MetricsFiltersProps {
   source: MetricsSourceFilter;
+  providerMode: ProviderModeFilter;
   datasets: DatasetOut[];
+  comparisons?: ExperimentComparisonOut[];
   datasetId: string;
+  comparisonGroupId?: string;
   strategy: string;
   days: number;
   loading: boolean;
   onSourceChange: (v: MetricsSourceFilter) => void;
+  onProviderModeChange: (v: ProviderModeFilter) => void;
   onDatasetChange: (v: string) => void;
+  onComparisonGroupChange?: (v: string) => void;
   onStrategyChange: (v: string) => void;
   onDaysChange: (v: number) => void;
   onRefresh: () => void;
@@ -24,13 +34,18 @@ const SOURCE_TABS: Array<{ id: MetricsSourceFilter; label: string }> = [
 
 export const MetricsFilters: React.FC<MetricsFiltersProps> = ({
   source,
+  providerMode,
   datasets,
+  comparisons = [],
   datasetId,
+  comparisonGroupId = "all",
   strategy,
   days,
   loading,
   onSourceChange,
+  onProviderModeChange,
   onDatasetChange,
+  onComparisonGroupChange,
   onStrategyChange,
   onDaysChange,
   onRefresh,
@@ -40,7 +55,7 @@ export const MetricsFilters: React.FC<MetricsFiltersProps> = ({
       <div className="flex flex-wrap items-center gap-2.5">
         <span className="text-[13.5px] font-semibold text-[#3C385E]">Filtri:</span>
 
-        {/* Separatore esplicito di dominio: Esperimenti vs Chat vs Tutto */}
+        {/* Separatore esplicito di origine: Esperimenti vs Chat vs Tutto */}
         <div
           role="tablist"
           aria-label="Origine dati metriche"
@@ -64,6 +79,21 @@ export const MetricsFilters: React.FC<MetricsFiltersProps> = ({
           ))}
         </div>
 
+        {/* Separatore esplicito Mock vs Provider reali */}
+        <label className="inline-flex items-center gap-2 rounded-xl border border-[#E5E0F8] bg-white px-3 py-2 text-[13px] shadow-card">
+          <Cpu className="h-4 w-4 text-[#6D4BE8]" />
+          <select
+            aria-label="Filtra per tipo provider"
+            value={providerMode}
+            onChange={(e) => onProviderModeChange(e.target.value as ProviderModeFilter)}
+            className="bg-transparent font-medium text-[#1D1A38] focus:outline-none"
+          >
+            <option value="all">Provider: Tutti</option>
+            <option value="real">Solo provider reali</option>
+            <option value="mock">Solo demo (mock)</option>
+          </select>
+        </label>
+
         {source !== "chat" && (
           <label className="inline-flex items-center gap-2 rounded-xl border border-[#E5E0F8] bg-white px-3 py-2 text-[13px] shadow-card">
             <Database className="h-4 w-4 text-[#6D4BE8]" />
@@ -83,6 +113,25 @@ export const MetricsFilters: React.FC<MetricsFiltersProps> = ({
           </label>
         )}
 
+        {source === "experiments" && comparisons.length > 0 && onComparisonGroupChange && (
+          <label className="inline-flex items-center gap-2 rounded-xl border border-[#E5E0F8] bg-white px-3 py-2 text-[13px] shadow-card">
+            <GitCompare className="h-4 w-4 text-[#6D4BE8]" />
+            <select
+              aria-label="Filtra per confronto esperimenti"
+              value={comparisonGroupId}
+              onChange={(e) => onComparisonGroupChange(e.target.value)}
+              className="bg-transparent font-medium text-[#1D1A38] focus:outline-none max-w-[200px]"
+            >
+              <option value="all">Confronto: Tutti</option>
+              {comparisons.map((c) => (
+                <option key={c.comparison_group_id} value={c.comparison_group_id}>
+                  {c.name} ({c.is_demo_provider ? "mock" : "reale"})
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+
         <label className="inline-flex items-center gap-2 rounded-xl border border-[#E5E0F8] bg-white px-3 py-2 text-[13px] shadow-card">
           <Code2 className="h-4 w-4 text-[#6D4BE8]" />
           <select
@@ -92,10 +141,12 @@ export const MetricsFilters: React.FC<MetricsFiltersProps> = ({
             className="bg-transparent font-medium text-[#1D1A38] focus:outline-none"
           >
             <option value="all">Strategia: Tutte</option>
-            <option value="direct">Singolo (Diretto)</option>
-            <option value="always">Always (Dibattito forzato)</option>
-            <option value="adaptive">Adaptiva (Auto)</option>
-            <option value="verify">Verifica (Dibattito + Test)</option>
+            <option value="direct">Singolo (A)</option>
+            <option value="always">Always (B)</option>
+            <option value="adaptive_no_verify">Adattiva senza verifica (C)</option>
+            <option value="adaptive">Adaptiva + verifica (D)</option>
+            <option value="simulate">Simulazione (E)</option>
+            <option value="verify">Verifica (tutti)</option>
           </select>
         </label>
 

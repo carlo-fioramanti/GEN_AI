@@ -1,0 +1,110 @@
+{
+  "generated_at": "2026-12-28T16:16:19.292012+00:00",
+  "model": "gpt-4o-mini",
+  "pricing_per_1m_usd": {
+    "input": 0.15,
+    "output": 0.6
+  },
+  "n_distinct_tasks": 30,
+  "replicates": 1,
+  "risk_composition": {
+    "low": 10,
+    "medium": 10,
+    "high": 10
+  },
+  "composition_note": "Il campione bilanciato (es. 10/10/10) stima le prestazioni su quella composizione; non rappresenta necessariamente la distribuzione naturale in produzione.",
+  "conditions": [
+    "A",
+    "B",
+    "C",
+    "D",
+    "E",
+    "D_oracle"
+  ],
+  "router_mode": "llm",
+  "paired_protocol": true,
+  "debate_rounds": 2,
+  "total_logical_runs": 180,
+  "per_condition_end_to_end_estimates": {
+    "A": {
+      "runs": 30,
+      "estimated_llm_calls_e2e": 30,
+      "sandbox_verifications": 0,
+      "estimated_input_tokens_e2e": 27000,
+      "estimated_output_tokens_e2e": 16500,
+      "estimated_total_tokens_e2e": 43500,
+      "estimated_cost_usd_e2e": 0.014,
+      "estimated_cost_per_task_usd_e2e": 0.000467
+    },
+    "B": {
+      "runs": 30,
+      "estimated_llm_calls_e2e": 180,
+      "sandbox_verifications": 0,
+      "estimated_input_tokens_e2e": 225000,
+      "estimated_output_tokens_e2e": 65400,
+      "estimated_total_tokens_e2e": 290400,
+      "estimated_cost_usd_e2e": 0.073,
+      "estimated_cost_per_task_usd_e2e": 0.002433
+    },
+    "C": {
+      "runs": 30,
+      "estimated_llm_calls_e2e": 160,
+      "sandbox_verifications": 0,
+      "estimated_input_tokens_e2e": 169500,
+      "estimated_output_tokens_e2e": 51800,
+      "estimated_total_tokens_e2e": 221300,
+      "estimated_cost_usd_e2e": 0.0565,
+      "estimated_cost_per_task_usd_e2e": 0.001883
+    },
+    "D": {
+      "runs": 30,
+      "estimated_llm_calls_e2e": 160,
+      "sandbox_verifications": 10,
+      "estimated_input_tokens_e2e": 169500,
+      "estimated_output_tokens_e2e": 51800,
+      "estimated_total_tokens_e2e": 221300,
+      "estimated_cost_usd_e2e": 0.0565,
+      "estimated_cost_per_task_usd_e2e": 0.001883
+    },
+    "E": {
+      "runs": 30,
+      "estimated_llm_calls_e2e": 90,
+      "sandbox_verifications": 0,
+      "estimated_input_tokens_e2e": 114000,
+      "estimated_output_tokens_e2e": 36000,
+      "estimated_total_tokens_e2e": 150000,
+      "estimated_cost_usd_e2e": 0.0387,
+      "estimated_cost_per_task_usd_e2e": 0.00129
+    },
+    "D_oracle": {
+      "runs": 30,
+      "estimated_llm_calls_e2e": 130,
+      "sandbox_verifications": 10,
+      "estimated_input_tokens_e2e": 159000,
+      "estimated_output_tokens_e2e": 49100,
+      "estimated_total_tokens_e2e": 208100,
+      "estimated_cost_usd_e2e": 0.0533,
+      "estimated_cost_per_task_usd_e2e": 0.001777
+    }
+  },
+  "actual_pilot_spend_estimate": {
+    "shared_proposal_calls_once": 30,
+    "shared_router_calls_once": 30,
+    "total_estimated_llm_calls": 570,
+    "total_estimated_input_tokens": 718500,
+    "total_estimated_output_tokens": 185400,
+    "total_estimated_tokens": 903900,
+    "total_estimated_cost_usd": 0.219,
+    "max_budget_cap_usd": 2.0,
+    "within_budget": true
+  },
+  "limits_and_stop_criteria": {
+    "max_run_duration_seconds": 90,
+    "max_tokens_per_run": 16000,
+    "max_refinement_cycles": 0,
+    "verification_timeout_seconds": 25,
+    "stop_if_operational_failure_rate_gt_pct": 15.0,
+    "stop_if_cumulative_spend_usd_gt": 2.0,
+    "stop_on_unexpected_secret_or_sandbox_escape": true
+  }
+}

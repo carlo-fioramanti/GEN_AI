@@ -20,6 +20,7 @@ from app.providers.base import (
     ProviderError,
     RepoContext,
     ReviewMessageResult,
+    SimulationResult,
     UsageStats,
 )
 
@@ -73,7 +74,9 @@ class MockProvider(LLMProvider):
             return "palindrome"
         if any(k in p for k in ("format_greeting", "saluto normalizzato")):
             return "greeting_func"
-        if any(k in p for k in ("token", "scadut", "sicurezz", "security", "crypto", "permess")):
+        if any(k in p for k in ("can_access_admin", "permess", "admin")):
+            return "admin_permission_high"
+        if any(k in p for k in ("token", "scadut", "sicurezz", "security", "crypto")):
             return "auth_token_high"
         if any(k in p for k in ("login", "autentic", "auth")):
             return "auth_login_medium"
@@ -103,11 +106,11 @@ class MockProvider(LLMProvider):
                 0.22,
                 "Richiesta circoscritta a una funzione locale semplice a basso impatto.",
             )
-        elif scenario in {"auth_token_high", "high_generic"}:
+        elif scenario in {"auth_token_high", "admin_permission_high", "high_generic"}:
             diff, score, reason = (
                 "high",
                 0.86,
-                "Intervento su area critica di sicurezza/validazione con casi limite sensibili.",
+                "Intervento su area critica di sicurezza/validazione/permessi con casi limite sensibili.",
             )
         elif scenario in {"bfs_algorithm", "binary_search"}:
             diff, score, reason = (
@@ -219,6 +222,16 @@ class MockProvider(LLMProvider):
                 '    """Restituisce un saluto normalizzato rimuovendo spazi superflui."""\n'
                 "    clean = name.strip()\n"
                 '    return f"Ciao, {clean}!" if clean else "Ciao!"\n'
+                "```"
+            )
+        elif scenario == "admin_permission_high" and repo_context is None:
+            message = (
+                "Implemento `can_access_admin` con controllo stretto case-sensitive sul ruolo `admin`:\n\n"
+                "```python\n"
+                "from typing import Optional\n\n"
+                "def can_access_admin(user_role: Optional[str]) -> bool:\n"
+                '    """Consente accesso solo al ruolo esatto \'admin\' (case-sensitive)."""\n'
+                '    return isinstance(user_role, str) and user_role == "admin"\n'
                 "```"
             )
         elif scenario == "auth_token_high" and repo_context is None:
@@ -602,6 +615,77 @@ class MockProvider(LLMProvider):
             measurement_source="mock",
         )
         return text, usage
+
+    async def simulate_consequences(
+        self,
+        prompt: str,
+        coding_proposal: str,
+        patch_diff: Optional[str],
+        repo_context: Optional[RepoContext],
+        on_delta: DeltaCallback = None,
+    ) -> SimulationResult:
+        """Condizione E (P4): simula mentalmente conseguenze e rischi senza dibattito né esecuzione."""
+        self._check_simulated_error(prompt)
+        scenario = self._classify_scenario(prompt, repo_context)
+        has_patch = bool(patch_diff and patch_diff.strip())
+
+        if scenario in {"auth_token_high", "auth_login_medium"} and has_patch:
+            risk = "high"
+            consequences = [
+                "validate_token rifiuterà token scaduti e revocati riducendo il rischio di session replay.",
+                "I token emessi da login() senza TTL positivo risulteranno immediatamente scaduti a runtime.",
+            ]
+            failures = [
+                "Possibile regressione sul flusso di login se login() non assegna un TTL positivo.",
+                "Confronto password non constant-time in verify_password.",
+            ]
+            rec = "changes_requested"
+        elif scenario in {"auth_token_high", "admin_permission_high"}:
+            risk = "high"
+            consequences = [
+                "Controllo esplicito su revoca/scadenza o ruolo esatto riduce autorizzazioni indebite.",
+                "Eventuali input None o fusi orari naive potrebbero generare eccezioni se non gestiti.",
+            ]
+            failures = ["Verificare casi limite con input vuoti, None o timezone naive."]
+            rec = "approved"
+        elif scenario in {"bfs_algorithm", "binary_search"}:
+            risk = "medium"
+            consequences = [
+                "Complessità asintotica adeguata al caso standard; comportamento deterministico su input validi.",
+                "Input vuoti o nodi assenti restituiscono il valore sentinella atteso.",
+            ]
+            failures = ["Su grafi molto grandi la copia di path in coda può aumentare l'uso di memoria."]
+            rec = "approved"
+        else:
+            risk = "low"
+            consequences = [
+                "Modifica locale senza effetti collaterali su stato esterno o permessi.",
+                "Compatibile con input vuoti o spazi superflui.",
+            ]
+            failures = []
+            rec = "approved"
+
+        public_msg = (
+            f"**Simulazione conseguenze (rischio {risk}):** "
+            + " ".join(consequences)
+            + (f" Potenziali rischi: {'; '.join(failures)}" if failures else "")
+        )
+        await _stream_text(public_msg, self._delay, on_delta)
+        usage = UsageStats(
+            input_tokens=_estimate_mock_tokens(prompt + coding_proposal) + 110,
+            output_tokens=_estimate_mock_tokens(public_msg) + 30,
+            cost_usd=None,
+            measurement_source="mock",
+        )
+        return SimulationResult(
+            predicted_consequences=consequences,
+            risk_assessment=risk,
+            potential_failures=failures,
+            recommended_decision=rec,
+            public_message=public_msg,
+            usage=usage,
+            is_demo=True,
+        )
 
     async def refine_coding_proposal(
         self,

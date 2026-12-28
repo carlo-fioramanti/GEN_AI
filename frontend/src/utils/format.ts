@@ -67,7 +67,7 @@ export function formatStrategyLabel(strategy: string | null | undefined): {
 } {
   switch (strategy) {
     case "direct":
-      return { label: "Nessun dibattito", shortLabel: "Diretto", tone: "neutral" };
+      return { label: "Nessun dibattito", shortLabel: "Diretto (A)", tone: "neutral" };
     case "debate_judge":
       return { label: "Attiva dibattito", shortLabel: "Dibattito + Judge", tone: "green" };
     case "debate_judge_verify":
@@ -76,15 +76,39 @@ export function formatStrategyLabel(strategy: string | null | undefined): {
         shortLabel: "Dibattito + Verifica",
         tone: "purple",
       };
+    case "simulate_judge":
+      return {
+        label: "Simulazione + Judge",
+        shortLabel: "Simulazione (E)",
+        tone: "blue",
+      };
     case "always":
-      return { label: "Always", shortLabel: "Always", tone: "purple" };
+      return { label: "Always (B)", shortLabel: "Always (B)", tone: "purple" };
+    case "adaptive_no_verify":
+      return {
+        label: "Adattiva senza verifica (C)",
+        shortLabel: "Adattiva no ver. (C)",
+        tone: "blue",
+      };
     case "adaptive":
-      return { label: "Adaptiva", shortLabel: "Adaptiva", tone: "blue" };
+      return { label: "Adaptiva (D)", shortLabel: "Adaptiva (D)", tone: "blue" };
+    case "simulate":
+      return { label: "Simulazione (E)", shortLabel: "Simulazione (E)", tone: "blue" };
     case "verify":
-      return { label: "Verifica", shortLabel: "Verifica", tone: "purple" };
+      return { label: "Verifica (tutti)", shortLabel: "Verifica", tone: "purple" };
     default:
       return { label: "In attesa", shortLabel: "—", tone: "neutral" };
   }
+}
+
+export function formatOriginBadge(origin: string | null | undefined): {
+  label: string;
+  tone: "green" | "purple" | "amber" | "neutral";
+} {
+  if (origin === "experiment") return { label: "Esperimento", tone: "purple" };
+  if (origin === "chat") return { label: "Chat manuale", tone: "green" };
+  if (origin === "ambiguous") return { label: "Origine ambigua", tone: "amber" };
+  return { label: "Origine N/D", tone: "neutral" };
 }
 
 export function formatRunStatus(status: string | null | undefined): {

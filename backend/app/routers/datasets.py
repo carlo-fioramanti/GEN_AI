@@ -8,11 +8,17 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.schemas import DatasetDetailOut, DatasetImportRequest, DatasetOut
+from app.schemas import (
+    DatasetDetailOut,
+    DatasetDistributionSummary,
+    DatasetImportRequest,
+    DatasetOut,
+)
 from app.services.dataset_service import (
     create_demo_dataset,
     delete_dataset,
     get_dataset_detail,
+    get_dataset_summary,
     import_dataset,
     list_datasets,
 )
@@ -47,6 +53,16 @@ def get_dataset(dataset_id: str, db: Session = Depends(get_db)) -> DatasetDetail
     if detail is None:
         raise HTTPException(status_code=404, detail="Dataset non trovato.")
     return detail
+
+
+@router.get("/{dataset_id}/summary", response_model=DatasetDistributionSummary)
+def get_dataset_distribution_summary(
+    dataset_id: str, db: Session = Depends(get_db)
+) -> DatasetDistributionSummary:
+    summary = get_dataset_summary(db, dataset_id)
+    if summary is None:
+        raise HTTPException(status_code=404, detail="Dataset non trovato.")
+    return summary
 
 
 @router.delete("/{dataset_id}", status_code=status.HTTP_204_NO_CONTENT)

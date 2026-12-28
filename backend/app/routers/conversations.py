@@ -43,26 +43,62 @@ def _chat_mode_to_configured_strategy(debate_mode: str, force_verification: bool
     return "adaptive"
 
 
+def _manual_chat_runs_stmt(conversation_id: str):
+    """Seleziona esclusivamente le run manuali della Chat, escludendo record ambigui o legati a esperimenti."""
+    return select(Run).where(
+        Run.conversation_id == conversation_id,
+        Run.experiment_id.is_(None),
+        Run.dataset_id.is_(None),
+    )
+
+
 def _build_conversation_out(db: Session, conv: Conversation) -> ConversationOut:
     project_name: Optional[str] = None
     if conv.project_id:
         proj = db.get(Project, conv.project_id)
         project_name = proj.name if proj else None
 
+    manual_run_ids = (
+        db.execute(
+            select(Run.id).where(
+                Run.conversation_id == conv.id,
+                Run.experiment_id.is_(None),
+                Run.dataset_id.is_(None),
+            )
+        )
+        .scalars()
+        .all()
+    )
+
     last_run = (
         db.execute(
-            select(Run)
-            .where(Run.conversation_id == conv.id)
+            _manual_chat_runs_stmt(conv.id)
             .order_by(Run.started_at.desc())
             .limit(1)
         )
         .scalars()
         .first()
     )
-    msg_count = int(
-        db.execute(select(func.count(Message.id)).where(Message.conversation_id == conv.id)).scalar_one()
-        or 0
-    )
+    if manual_run_ids:
+        msg_count = int(
+            db.execute(
+                select(func.count(Message.id)).where(
+                    Message.conversation_id == conv.id,
+                    (Message.run_id.is_(None)) | (Message.run_id.in_(manual_run_ids)),
+                )
+            ).scalar_one()
+            or 0
+        )
+    else:
+        msg_count = int(
+            db.execute(
+                select(func.count(Message.id)).where(
+                    Message.conversation_id == conv.id,
+                    Message.run_id.is_(None),
+                )
+            ).scalar_one()
+            or 0
+        )
     return ConversationOut(
         id=conv.id,
         project_id=conv.project_id,
@@ -155,7 +191,15 @@ def delete_conversation(conversation_id: str, db: Session = Depends(get_db)) -> 
     if conv is None:
         raise HTTPException(status_code=404, detail="Conversazione non trovata.")
     active_runs = (
-        db.execute(select(Run.id).where(Run.conversation_id == conversation_id)).scalars().all()
+        db.execute(
+            select(Run.id).where(
+                Run.conversation_id == conversation_id,
+                Run.experiment_id.is_(None),
+                Run.dataset_id.is_(None),
+            )
+        )
+        .scalars()
+        .all()
     )
     for rid in active_runs:
         orchestrator.cancel_run(rid)
@@ -173,25 +217,25 @@ def get_timeline(
     if conv is None:
         raise HTTPException(status_code=404, detail="Conversazione non trovata.")
 
-    events = event_bus.load_events_after(db, conversation_id, after_seq=after_seq)
+    runs = (
+        db.execute(_manual_chat_runs_stmt(conversation_id).order_by(Run.started_at.asc()))
+        .scalars()
+        .all()
+    )
+    manual_run_ids = {r.id for r in runs}
+
+    raw_events = event_bus.load_events_after(db, conversation_id, after_seq=after_seq)
+    events = [evt for evt in raw_events if evt.run_id in manual_run_ids]
     last_seq = events[-1].seq if events else after_seq
-    if not events and after_seq == 0:
+    if not events and after_seq == 0 and manual_run_ids:
         max_seq = db.execute(
             select(func.coalesce(func.max(RunEvent.seq), 0)).where(
-                RunEvent.conversation_id == conversation_id
+                RunEvent.conversation_id == conversation_id,
+                RunEvent.run_id.in_(manual_run_ids),
             )
         ).scalar_one()
         last_seq = int(max_seq)
 
-    runs = (
-        db.execute(
-            select(Run)
-            .where(Run.conversation_id == conversation_id)
-            .order_by(Run.started_at.asc())
-        )
-        .scalars()
-        .all()
-    )
     return TimelineResponse(
         conversation=_build_conversation_out(db, conv),
         last_seq=last_seq,
@@ -242,6 +286,7 @@ async def send_message(
     db.add(
         Run(
             id=run_id,
+            origin="chat",
             conversation_id=conversation_id,
             user_message_id=msg_id,
             project_id=conv.project_id,
@@ -256,6 +301,7 @@ async def send_message(
             configured_strategy=_chat_mode_to_configured_strategy(
                 payload.debate_mode, payload.force_verification
             ),
+            router_mode="hybrid_default",
             status="queued",
             provider=provider.name,
             model=provider.model_for_role("coding_agent"),

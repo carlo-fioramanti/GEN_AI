@@ -3,6 +3,7 @@ import type {
   AppSettingsOut,
   ConversationOut,
   DatasetDetailOut,
+  DatasetDistributionSummary,
   DatasetOut,
   DebateDetailResponse,
   DebateMode,
@@ -17,10 +18,12 @@ import type {
   PatchArtifactOut,
   ProjectFilesOut,
   ProjectOut,
+  ProviderModeFilter,
   RefineRunResponse,
   ReplayResponse,
   ResetDatabaseResponse,
   RouterConfigResponse,
+  RouterModeType,
   RouterPolicyConfig,
   RunEventOut,
   RunSummaryOut,
@@ -106,7 +109,22 @@ export const api = {
     }),
 
   // Runs, Patch, Debate, Replay
-  listRuns: (limit = 40) => request<RunSummaryOut[]>(`/api/runs?limit=${limit}`),
+  listRuns: (
+    limit = 40,
+    params?: {
+      source?: MetricsSourceFilter;
+      provider_mode?: ProviderModeFilter;
+      experiment_id?: string;
+    }
+  ) => {
+    const qs = new URLSearchParams({ limit: String(limit) });
+    if (params?.source && params.source !== "all") qs.set("source", params.source);
+    if (params?.provider_mode && params.provider_mode !== "all") {
+      qs.set("provider_mode", params.provider_mode);
+    }
+    if (params?.experiment_id) qs.set("experiment_id", params.experiment_id);
+    return request<RunSummaryOut[]>(`/api/runs?${qs.toString()}`);
+  },
   getRun: (runId: string) => request<RunSummaryOut>(`/api/runs/${runId}`),
   cancelRun: (runId: string) =>
     request<{ run_id: string; status: string; cancelled: boolean }>(`/api/runs/${runId}/cancel`, {
@@ -127,28 +145,52 @@ export const api = {
   // Metrics
   getMetricsSummary: (params: {
     source?: MetricsSourceFilter;
+    provider_mode?: ProviderModeFilter;
     dataset_id?: string;
     strategy?: string;
+    experiment_ids?: string[];
+    comparison_group_id?: string;
     days?: number;
   }) => {
     const qs = new URLSearchParams();
     if (params.source) qs.set("source", params.source);
+    if (params.provider_mode && params.provider_mode !== "all") {
+      qs.set("provider_mode", params.provider_mode);
+    }
     if (params.dataset_id && params.dataset_id !== "all") qs.set("dataset_id", params.dataset_id);
     if (params.strategy && params.strategy !== "all") qs.set("strategy", params.strategy);
+    if (params.experiment_ids && params.experiment_ids.length > 0) {
+      qs.set("experiment_ids", params.experiment_ids.join(","));
+    }
+    if (params.comparison_group_id && params.comparison_group_id !== "all") {
+      qs.set("comparison_group_id", params.comparison_group_id);
+    }
     if (params.days && params.days > 0) qs.set("days", String(params.days));
     const q = qs.toString();
     return request<MetricsSummaryResponse>(`/api/metrics/summary${q ? `?${q}` : ""}`);
   },
   getMetricsByStrategy: (params: {
     source?: MetricsSourceFilter;
+    provider_mode?: ProviderModeFilter;
     dataset_id?: string;
     strategy?: string;
+    experiment_ids?: string[];
+    comparison_group_id?: string;
     days?: number;
   }) => {
     const qs = new URLSearchParams();
     if (params.source) qs.set("source", params.source);
+    if (params.provider_mode && params.provider_mode !== "all") {
+      qs.set("provider_mode", params.provider_mode);
+    }
     if (params.dataset_id && params.dataset_id !== "all") qs.set("dataset_id", params.dataset_id);
     if (params.strategy && params.strategy !== "all") qs.set("strategy", params.strategy);
+    if (params.experiment_ids && params.experiment_ids.length > 0) {
+      qs.set("experiment_ids", params.experiment_ids.join(","));
+    }
+    if (params.comparison_group_id && params.comparison_group_id !== "all") {
+      qs.set("comparison_group_id", params.comparison_group_id);
+    }
     if (params.days && params.days > 0) qs.set("days", String(params.days));
     const q = qs.toString();
     return request<MetricsByStrategyResponse>(`/api/metrics/by-strategy${q ? `?${q}` : ""}`);
@@ -157,11 +199,17 @@ export const api = {
   // Datasets
   listDatasets: () => request<DatasetOut[]>("/api/datasets"),
   getDataset: (id: string) => request<DatasetDetailOut>(`/api/datasets/${id}`),
+  getDatasetSummary: (id: string) =>
+    request<DatasetDistributionSummary>(`/api/datasets/${id}/summary`),
   importDataset: (body: {
     name: string;
     description: string;
     format: "json" | "jsonl";
     raw_content: string;
+    source_name?: string;
+    source_version?: string;
+    risk_mapping_policy?: string;
+    strict_split_isolation?: boolean;
   }) =>
     request<DatasetDetailOut>("/api/datasets", {
       method: "POST",
@@ -173,15 +221,27 @@ export const api = {
     request<void>(`/api/datasets/${id}`, { method: "DELETE" }),
 
   // Experiments & Comparisons
-  listExperiments: () => request<ExperimentOut[]>("/api/experiments"),
-  listComparisons: () => request<ExperimentComparisonOut[]>("/api/experiments/comparisons"),
+  listExperiments: (providerMode?: ProviderModeFilter) => {
+    const q = providerMode && providerMode !== "all" ? `?provider_mode=${providerMode}` : "";
+    return request<ExperimentOut[]>(`/api/experiments${q}`);
+  },
+  listComparisons: (providerMode?: ProviderModeFilter) => {
+    const q = providerMode && providerMode !== "all" ? `?provider_mode=${providerMode}` : "";
+    return request<ExperimentComparisonOut[]>(`/api/experiments/comparisons${q}`);
+  },
+  getComparisonAnalysis: (groupId: string) =>
+    request<Record<string, unknown>>(`/api/experiments/comparisons/${groupId}/analysis`),
   getExperiment: (id: string) => request<ExperimentDetailOut>(`/api/experiments/${id}`),
   createExperiment: (body: {
     name: string;
     dataset_id: string;
+    project_id?: string | null;
     strategy: ExperimentStrategy;
+    router_mode?: RouterModeType;
+    split_filter?: "all" | "dev" | "eval" | "test";
     max_items: number;
     max_refinement_cycles?: number;
+    random_seed?: number;
   }) =>
     request<ExperimentOut>("/api/experiments", {
       method: "POST",
@@ -190,9 +250,15 @@ export const api = {
   compareExperiments: (body: {
     name: string;
     dataset_id: string;
+    project_id?: string | null;
     strategies: ExperimentStrategy[];
+    router_mode?: RouterModeType;
+    include_oracle_control?: boolean;
+    split_filter?: "all" | "dev" | "eval" | "test";
     max_items: number;
     max_refinement_cycles?: number;
+    paired_protocol?: boolean;
+    random_seed?: number;
   }) =>
     request<ExperimentComparisonOut>("/api/experiments/compare", {
       method: "POST",
@@ -243,6 +309,7 @@ export const SSE_EVENT_TYPES = [
   "reviewer_message",
   "verification_started",
   "verification_result",
+  "simulation_completed",
   "judge_decision",
   "refinement_started",
   "final_response",

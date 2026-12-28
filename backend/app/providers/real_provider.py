@@ -26,6 +26,7 @@ from app.providers.base import (
     ProviderError,
     RepoContext,
     ReviewMessageResult,
+    SimulationResult,
     UsageStats,
 )
 
@@ -591,6 +592,63 @@ class OpenAICompatibleProvider(LLMProvider):
             stream=True,
             on_delta=on_delta,
             max_tokens=1000,
+        )
+
+    async def simulate_consequences(
+        self,
+        prompt: str,
+        coding_proposal: str,
+        patch_diff: Optional[str],
+        repo_context: Optional[RepoContext],
+        on_delta: DeltaCallback = None,
+    ) -> SimulationResult:
+        """Condizione E (P4): previsione LLM delle conseguenze senza dibattito né esecuzione."""
+        diff_ctx = f"\n\nPatch diff proposta:\n```diff\n{patch_diff}\n```" if patch_diff else ""
+        repo_ctx = (
+            f"\nRepository: {repo_context.project_name} ({len(repo_context.files)} file)."
+            if repo_context
+            else ""
+        )
+        messages = [
+            {
+                "role": "system",
+                "content": (
+                    "Sei Agente Simulatore (baseline P4 di simulazione delle conseguenze, senza dibattito né esecuzione). "
+                    "Dato il task e la proposta di codice, prevedi le conseguenze operative, i casi limite e le possibili regressioni. "
+                    "Rispondi SOLO in JSON valido: "
+                    '{"risk_assessment":"low|medium|high","predicted_consequences":["..."],'
+                    '"potential_failures":["..."],"recommended_decision":"approved|changes_requested|uncertain",'
+                    '"public_message":"breve sintesi in italiano"}.'
+                ),
+            },
+            {
+                "role": "user",
+                "content": f"Richiesta:\n{prompt}{repo_ctx}\n\nProposta Agente Code:\n{coding_proposal}{diff_ctx}",
+            },
+        ]
+        raw, usage = await self._chat_completion("simulator_agent", messages, stream=False, max_tokens=500)
+        parsed = _extract_json_object(raw) or {}
+        risk = str(parsed.get("risk_assessment", "medium")).lower()
+        if risk not in {"low", "medium", "high"}:
+            risk = "medium"
+        rec = str(parsed.get("recommended_decision", "uncertain")).lower()
+        if rec not in {"approved", "changes_requested", "uncertain"}:
+            rec = "uncertain"
+        consequences_raw = parsed.get("predicted_consequences")
+        consequences = [str(x) for x in consequences_raw] if isinstance(consequences_raw, list) else []
+        failures_raw = parsed.get("potential_failures")
+        failures = [str(x) for x in failures_raw] if isinstance(failures_raw, list) else []
+        public_msg = str(parsed.get("public_message") or raw[:300]).strip()
+        if on_delta is not None:
+            await on_delta(public_msg)
+        return SimulationResult(
+            predicted_consequences=consequences,
+            risk_assessment=risk,
+            potential_failures=failures,
+            recommended_decision=rec,
+            public_message=public_msg,
+            usage=usage,
+            is_demo=False,
         )
 
     async def refine_coding_proposal(

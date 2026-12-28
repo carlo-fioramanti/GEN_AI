@@ -37,6 +37,7 @@ from app.schemas import (
 )
 from app.services.experiment_service import experiment_runner
 from app.services.orchestrator import orchestrator
+from app.services.origin_utils import classify_run_origin
 from app.services.repo_service import list_projects_out, sync_allowed_projects
 from app.services.router_service import get_router_policy, save_router_policy
 
@@ -67,6 +68,12 @@ AGENT_CATALOG = [
         "debate_agent",
         "Sintetizza gli argomenti pubblici del dibattito e l'eventuale verifica tecnica emettendo un verdetto strutturato.",
         "amber",
+    ),
+    (
+        "simulator_agent",
+        "debate_agent",
+        "Condizione E (P4): predice conseguenze, rischi e possibili fallimenti della proposta senza dibattito né esecuzione.",
+        "indigo",
     ),
     (
         "difficulty_estimator",
@@ -109,7 +116,15 @@ def get_agents(db: Session = Depends(get_db)) -> List[AgentInfoOut]:
     for actor_id, category, summary, color_key in AGENT_CATALOG:
         model = (
             provider.model_for_role(actor_id)
-            if actor_id in {"coding_agent", "reviewer_a", "reviewer_b", "judge", "difficulty_estimator"}
+            if actor_id
+            in {
+                "coding_agent",
+                "reviewer_a",
+                "reviewer_b",
+                "judge",
+                "simulator_agent",
+                "difficulty_estimator",
+            }
             else "python-deterministic"
         )
         result.append(
@@ -149,12 +164,15 @@ def get_router_config(db: Session = Depends(get_db)) -> RouterConfigResponse:
         decisions.append(
             RouterDecisionLogItem(
                 run_id=run.id,
+                origin=classify_run_origin(run),
                 conversation_id=run.conversation_id,
                 experiment_id=run.experiment_id,
                 task_prompt=run.task_prompt[:140],
                 debate_mode=run.debate_mode,
                 configured_strategy=run.configured_strategy or "adaptive",
+                router_mode=run.router_mode or "hybrid_default",
                 issue_difficulty=dec.issue_difficulty,
+                predicted_risk_level=run.predicted_risk_level or dec.issue_difficulty,
                 requested_strategy=dec.requested_strategy or dec.route_strategy,
                 strategy=dec.route_strategy,
                 fallback_reason=dec.fallback_reason,

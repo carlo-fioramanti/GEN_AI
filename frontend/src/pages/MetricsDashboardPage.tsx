@@ -22,10 +22,12 @@ import {
 } from "../components/metrics/MetricsStrategyChart";
 import type {
   DatasetOut,
+  ExperimentComparisonOut,
   HealthResponse,
   MetricsByStrategyResponse,
   MetricsSourceFilter,
   MetricsSummaryResponse,
+  ProviderModeFilter,
 } from "../types/api";
 import {
   formatCost,
@@ -40,15 +42,18 @@ interface MetricsDashboardPageProps {
 
 function evalMethodBadge(method: string): { label: string; tone: "green" | "amber" | "purple" | "neutral" } {
   if (method === "unit_tests") return { label: "Pass@1 (Test unitari)", tone: "green" };
-  if (method === "keyword_heuristic") return { label: "Match euristico (keyword)", tone: "amber" };
-  if (method === "mixed") return { label: "Misto (Test + Keyword)", tone: "purple" };
+  if (method === "keyword_heuristic") return { label: "Corrispondenza lessicale (keyword)", tone: "amber" };
+  if (method === "mixed") return { label: "Misto (Test + Lessicale)", tone: "purple" };
   return { label: "Nessuna valutazione", tone: "neutral" };
 }
 
 export const MetricsDashboardPage: React.FC<MetricsDashboardPageProps> = ({ health }) => {
   const [source, setSource] = useState<MetricsSourceFilter>("experiments");
+  const [providerMode, setProviderMode] = useState<ProviderModeFilter>("all");
   const [datasets, setDatasets] = useState<DatasetOut[]>([]);
+  const [comparisons, setComparisons] = useState<ExperimentComparisonOut[]>([]);
   const [datasetId, setDatasetId] = useState("all");
+  const [comparisonGroupId, setComparisonGroupId] = useState("all");
   const [strategy, setStrategy] = useState("all");
   const [days, setDays] = useState(30);
   const [rightMetric, setRightMetric] = useState<"auto" | "cost" | "tokens" | "latency">("auto");
@@ -63,12 +68,29 @@ export const MetricsDashboardPage: React.FC<MetricsDashboardPageProps> = ({ heal
     setError(null);
     try {
       const effectiveDataset = source === "chat" ? "all" : datasetId;
-      const [ds, sum, strat] = await Promise.all([
+      const effectiveCmp = source === "experiments" ? comparisonGroupId : "all";
+      const [ds, cmps, sum, strat] = await Promise.all([
         api.listDatasets(),
-        api.getMetricsSummary({ source, dataset_id: effectiveDataset, strategy, days }),
-        api.getMetricsByStrategy({ source, dataset_id: effectiveDataset, strategy, days }),
+        api.listComparisons(providerMode).catch(() => [] as ExperimentComparisonOut[]),
+        api.getMetricsSummary({
+          source,
+          provider_mode: providerMode,
+          dataset_id: effectiveDataset,
+          comparison_group_id: effectiveCmp,
+          strategy,
+          days,
+        }),
+        api.getMetricsByStrategy({
+          source,
+          provider_mode: providerMode,
+          dataset_id: effectiveDataset,
+          comparison_group_id: effectiveCmp,
+          strategy,
+          days,
+        }),
       ]);
       setDatasets(ds);
+      setComparisons(cmps);
       setSummary(sum);
       setByStrategy(strat);
     } catch (err) {
@@ -76,7 +98,7 @@ export const MetricsDashboardPage: React.FC<MetricsDashboardPageProps> = ({ heal
     } finally {
       setLoading(false);
     }
-  }, [source, datasetId, strategy, days]);
+  }, [source, providerMode, datasetId, comparisonGroupId, strategy, days]);
 
   useEffect(() => {
     void fetchAll();
@@ -150,20 +172,34 @@ export const MetricsDashboardPage: React.FC<MetricsDashboardPageProps> = ({ heal
       <div className="mx-auto max-w-[1400px] space-y-6 p-4 sm:p-6 lg:p-7">
         <MetricsFilters
           source={source}
+          providerMode={providerMode}
           datasets={datasets}
+          comparisons={comparisons}
           datasetId={datasetId}
+          comparisonGroupId={comparisonGroupId}
           strategy={strategy}
           days={days}
           loading={loading}
           onSourceChange={(v) => {
             setSource(v);
-            if (v === "chat") setDatasetId("all");
+            if (v === "chat") {
+              setDatasetId("all");
+              setComparisonGroupId("all");
+            }
           }}
+          onProviderModeChange={setProviderMode}
           onDatasetChange={setDatasetId}
+          onComparisonGroupChange={setComparisonGroupId}
           onStrategyChange={setStrategy}
           onDaysChange={setDays}
           onRefresh={() => void fetchAll()}
         />
+
+        {summary && (summary.ambiguous_runs ?? 0) > 0 && (
+          <div className="rounded-xl border border-[#FDE2B3] bg-[#FFFBF2] px-4 py-2.5 text-[12.5px] text-[#9A5B13]">
+            Rilevati <strong>{summary.ambiguous_runs}</strong> record con origine ambigua: esclusi automaticamente dai confronti di Esperimenti e dalla cronologia Chat.
+          </div>
+        )}
 
         {error && <ErrorNotice message={error} onRetry={() => void fetchAll()} />}
 
@@ -223,7 +259,9 @@ export const MetricsDashboardPage: React.FC<MetricsDashboardPageProps> = ({ heal
             value={formatLatency(summary?.avg_latency_ms)}
             sublabel={
               summary && summary.total_runs > 0
-                ? `Latenza reale misurata su ${summary.total_runs} esecuzioni`
+                ? summary.median_latency_ms !== null && summary.median_latency_ms !== undefined
+                  ? `Mediana ${formatLatency(summary.median_latency_ms)} · p95 ${formatLatency(summary.p95_latency_ms)} (n=${summary.total_runs})`
+                  : `Latenza reale misurata su ${summary.total_runs} esecuzioni`
                 : "Nessuna esecuzione nel filtro selezionato"
             }
             icon={<Clock className="h-5 w-5" />}

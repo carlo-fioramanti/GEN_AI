@@ -76,6 +76,11 @@ class Dataset(Base):
     has_executable_tests: Mapped[bool] = mapped_column(Boolean, default=False)
     item_count: Mapped[int] = mapped_column(Integer, default=0)
     is_demo: Mapped[bool] = mapped_column(Boolean, default=False)
+    source_name: Mapped[Optional[str]] = mapped_column(String(160), nullable=True)
+    source_version: Mapped[Optional[str]] = mapped_column(String(80), nullable=True)
+    source_license: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
+    source_uri: Mapped[Optional[str]] = mapped_column(String(400), nullable=True)
+    metadata_json: Mapped[str] = mapped_column(Text, default="{}")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
@@ -90,11 +95,25 @@ class DatasetItem(Base):
     prompt: Mapped[str] = mapped_column(Text, nullable=False)
     expected_answer: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     expected_keywords_json: Mapped[str] = mapped_column(Text, default="[]")
-    # Test Python eseguibili (assert / def test_*) per calcolare Pass@1 reale in sandbox
+    # Test Python eseguibili riservati (oracle finale Pass@1 — MAI passati ai prompt o al verificatore)
     test_code: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    # Controlli pubblici/accessibili al verificatore in-pipeline (distinti dai test finali riservati)
+    verifier_checks_code: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     entry_point: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
     starter_code: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    # Difficoltà: etichetta originale preservata + derivata normalizzata (mai inventare medium da binario)
+    original_difficulty_label: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     difficulty_hint: Mapped[Optional[str]] = mapped_column(String(24), nullable=True)
+    # Rischio separato dalla difficoltà (conseguenze dell'azione nel contesto) + ammissibilità
+    risk_level: Mapped[Optional[str]] = mapped_column(String(24), nullable=True)
+    original_risk_label: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    admissibility_label: Mapped[Optional[str]] = mapped_column(String(24), nullable=True)
+    # Provenienza, rubrica, stato revisione umana e split group-aware anti-leakage
+    label_provenance: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    rubric_version: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    review_status: Mapped[str] = mapped_column(String(32), default="unreviewed")
+    split: Mapped[str] = mapped_column(String(24), default="unassigned")
+    scenario_group: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
     metadata_json: Mapped[str] = mapped_column(Text, default="{}")
 
 
@@ -107,7 +126,15 @@ class Experiment(Base):
     dataset_id: Mapped[str] = mapped_column(
         String(64), ForeignKey("datasets.id", ondelete="CASCADE"), nullable=False, index=True
     )
-    strategy: Mapped[str] = mapped_column(String(32), nullable=False)  # direct|always|adaptive|verify
+    project_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    # direct|always|adaptive_no_verify|adaptive|verify|simulate
+    strategy: Mapped[str] = mapped_column(String(32), nullable=False)
+    condition_code: Mapped[Optional[str]] = mapped_column(String(16), nullable=True)
+    router_mode: Mapped[str] = mapped_column(String(32), default="hybrid_default")
+    split_filter: Mapped[Optional[str]] = mapped_column(String(24), nullable=True)
+    random_seed: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    paired_protocol: Mapped[bool] = mapped_column(Boolean, default=False)
+    config_json: Mapped[str] = mapped_column(Text, default="{}")
     max_items: Mapped[int] = mapped_column(Integer, default=5)
     max_refinement_cycles: Mapped[int] = mapped_column(Integer, default=0)
     status: Mapped[str] = mapped_column(String(24), default="queued")
@@ -137,6 +164,7 @@ class Run(Base):
         String(64), ForeignKey("datasets.id", ondelete="SET NULL"), nullable=True, index=True
     )
     dataset_item_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    origin: Mapped[Optional[str]] = mapped_column(String(24), nullable=True, index=True)
 
     task_prompt: Mapped[str] = mapped_column(Text, default="")
     debate_mode: Mapped[str] = mapped_column(String(24), default="auto")  # auto|always|never
@@ -146,13 +174,28 @@ class Run(Base):
     refinement_count: Mapped[int] = mapped_column(Integer, default=0)
 
     # Distinzione esplicita tra:
-    # - configured_strategy: politica scelta dall'utente/esperimento (direct|always|adaptive|verify)
-    # - requested_strategy: ramo teorico individuato dal router (direct|debate_judge|debate_judge_verify)
+    # - configured_strategy: politica scelta dall'utente/esperimento
+    #   (direct|always|adaptive_no_verify|adaptive|verify|simulate)
+    # - requested_strategy: ramo teorico individuato dal router
+    #   (direct|debate_judge|debate_judge_verify|simulate_judge)
     # - selected_strategy: ramo EFFETTIVAMENTE eseguito (degrada a debate_judge se verifica non disponibile)
+    # - executed_steps_json: elenco ordinato dei passaggi realmente eseguiti
     configured_strategy: Mapped[str] = mapped_column(String(32), default="adaptive", index=True)
     requested_strategy: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
     selected_strategy: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
     fallback_reason: Mapped[Optional[str]] = mapped_column(String(80), nullable=True)
+    condition_code: Mapped[Optional[str]] = mapped_column(String(16), nullable=True)
+    router_mode: Mapped[str] = mapped_column(String(32), default="hybrid_default")
+    executed_steps_json: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    predicted_risk_level: Mapped[Optional[str]] = mapped_column(String(24), nullable=True)
+    reference_risk_level: Mapped[Optional[str]] = mapped_column(String(24), nullable=True)
+    shared_proposal_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    proposal_input_tokens: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    proposal_output_tokens: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    proposal_cost_usd: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    proposal_latency_ms: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    execution_order: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    random_seed: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
 
     status: Mapped[str] = mapped_column(String(24), default="queued", index=True)
 
